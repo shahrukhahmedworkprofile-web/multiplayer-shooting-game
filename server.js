@@ -5,6 +5,9 @@ const make_world = name => engine(require(`./public/js/maps/${['desert', 'snow',
 const port = process.env.PORT || 3000;
 const rooms = new Map();
 const damage = { Pistol: 14, Rifle: 12, Shotgun: 9, SMG: 8, Sniper: 70 };
+// magazine, reload time and fire delay: normal, then with a kit. keep in step with public/js/config.js
+const ammo_rules = { Pistol: [[7, 1100, 300], [14, 700, 220]], Rifle: [[15, 2000, 130], [25, 1400, 130]], Shotgun: [[5, 2500, 900], [9, 2500, 900]], SMG: [[35, 1700, 80], [50, 1100, 80]], Sniper: [[3, 2800, 1500], [5, 1800, 1500]] };
+const rule = (player, gun) => ammo_rules[gun][player.kits.includes(gun) ? 1 : 0];
 
 const server = http.createServer((request, response) => {
   const root = path.join(__dirname, 'public');
@@ -41,9 +44,16 @@ function start_match(room, options) {
   room.items = [];
   world.houses.forEach((h, i) => Array.from({ length: h.stories }, (_, n) => n).forEach(level => room.items.push({ id: room.items.length, type: types[(i * 5 + level) % types.length], x: h.x + (level % 3 - 1) * 2.5, y: level * world.floor_height, z: h.z - 2 })));
   [...types, 'Medkit', 'Medkit', 'Rifle', 'SMG', 'Armour', ...(room.level ? ['Pistol', 'SMG', 'Rifle', 'Shotgun', 'Pistol', 'SMG', 'Rifle', 'Pistol', 'SMG', 'Rifle', 'Shotgun', 'SMG', 'Rifle', 'Pistol'] : [])].forEach(type => room.items.push({ id: room.items.length, type, y: 0, ...free_spot(world) }));
-  room.players.forEach(p => Object.assign(p, free_spot(world), { health: 100, alive: true, kills: 0, y: 0, stance: 0, car: null, gun: null, owned: [], kits: [], armour: 0, bombs: 0, meds: 0, peak: 0, moved: Date.now(), fired: 0 }));
+  room.players.forEach(p => Object.assign(p, free_spot(world), { down: 0, seq: 0, used: {}, reloading: null, health: 100, alive: true, kills: 0, y: 0, stance: 0, car: null, gun: null, owned: [], kits: [], armour: 0, bombs: 0, meds: 0, peak: 0, moved: Date.now(), fired: 0 }));
   room.grace = Date.now() + 15000;
-  room.cars = Array.from({ length: 12 }, (_, id) => ({ id, angle: Math.random() * 6.28, driver: null, ...free_spot(world) }));
+  // park cars clear of walls, trees, items, players and each other
+  room.cars = [];
+  for (let id = 0; id < 12; id++) {
+    let car;
+    do car = { id, angle: Math.random() * 6.28, driver: null, ...free_spot(world) };
+    while (world.car_walls(car) || room.cars.some(c => world.car_touches(car, c)) || [...room.items, ...room.players].some(o => world.in_car(car, o.x, o.z, 0.6)));
+    room.cars.push(car);
+  }
   room.next_drop = Date.now() + 45000;
   Object.assign(room, { phase: 1, shrinking: false, clock: 30, target: 160 });
   room.players.filter(p => p.bot).forEach(p => Object.assign(p, { angle: 0, goal: null, target: null, skip: new Set() }));
@@ -71,6 +81,7 @@ function hurt(room, victim, amount, attacker, cause = 'was caught by the circle'
   if (victim.health > 0) return;
   victim.health = 0;
   victim.alive = false;
+  victim.down = 0;
   leave_car(room, victim);
   drop_loot(room, victim);
   broadcast(room, { type: 'feed', text: attacker ? `${attacker.name} eliminated ${victim.name}` : `${victim.name} ${cause}` });
@@ -90,17 +101,36 @@ function drop_loot(room, p) {
   });
 }
 
-function leave_car(room, player) {
-  const car = room.cars.find(c => c.id === player.car);
-  if (car) car.driver = null;
-  player.car = null;
+// move a player from the server side. seq makes the server ignore moves sent before the player heard about it
+function place(player, spot) {
+  Object.assign(player, spot, { seq: player.seq + 1, moved: Date.now() });
+  send(player, { type: 'correct', seq: player.seq, x: player.x, y: player.y, z: player.z, car: player.car, down: !!player.down });
 }
 
-function ram(room, driver, speed, now) {
+const doors = [[-1.9, 0], [1.9, 0], [0, -2.7], [0, 2.7], [-1.9, -1.6], [1.9, -1.6], [-1.9, 1.6], [1.9, 1.6]];
+// puts the player next to the car. returns false when there is no room to get out
+function leave_car(room, player) {
+  const car = room.cars.find(c => c.id === player.car);
+  if (!car) return true;
+  const spot = room.world.beside(car, room.cars, doors);
+  if (!spot && player.alive) return false;
+  car.driver = null;
+  player.car = null;
+  place(player, { ...spot, y: 0 });
+  return true;
+}
+
+// a moving car pushes people aside. a fast one also hurts them and knocks them down
+function ram(room, driver, car, speed, now) {
   room.players.forEach(p => {
-    if (p === driver || !p.alive || p.car !== null || p.y > 1.5 || now - (p.rammed || 0) < 1000 || Math.hypot(p.x - driver.x, p.z - driver.z) > 2.3) return;
-    p.rammed = now;
-    hurt(room, p, Math.min(100, Math.round(speed * 4)), driver);
+    if (p === driver || !p.alive || p.car !== null || p.y > 1.4 || !room.world.in_car(car, p.x, p.z, 0.4)) return;
+    const side = (p.x - car.x) * Math.cos(car.angle) - (p.z - car.z) * Math.sin(car.angle) < 0 ? -1 : 1;
+    const ahead = (p.x - car.x) * Math.sin(car.angle) + (p.z - car.z) * Math.cos(car.angle);
+    const spot = room.world.beside(car, room.cars, [[side * 2.1, ahead], [-side * 2.1, ahead], [side * 2.1, 0], [-side * 2.1, 0], [0, 3], [0, -3]]);
+    const hard = speed > 6 && now - (p.rammed || 0) > 1000;
+    if (hard) Object.assign(p, { rammed: now, down: now, stance: 2, moving: false });
+    if (spot || hard) place(p, spot || {});
+    if (hard) hurt(room, p, Math.min(100, Math.round(speed * 4)), driver);
   });
   check_winner(room);
 }
@@ -115,10 +145,16 @@ function supply_drop(room) {
   }), 6000);
 }
 
-function clear(world, a, b) {
-  return [0.9, 1.6].some(h => {
+// line of sight from a to b, blocked by walls and by cars
+function clear(room, a, b) {
+  const { world } = room, eye = [1.5, 1, 0.35][a.stance || 0];
+  const cars = room.cars.filter(c => c.id !== a.car && c.id !== b.car && !world.in_car(c, a.x, a.z));
+  return [[0.9, 1.6], [0.6, 1.1], [0.3]][b.stance || 0].some(h => {
     const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.3);
-    for (let i = 1; i < n; i++) if (world.hit(a.x + (b.x - a.x) * i / n, a.y + 1.5 + (b.y + h - a.y - 1.5) * i / n, a.z + (b.z - a.z) * i / n, 0, 0.01)) return false;
+    for (let i = 1; i < n; i++) {
+      const x = a.x + (b.x - a.x) * i / n, y = a.y + eye + (b.y + h - a.y - eye) * i / n, z = a.z + (b.z - a.z) * i / n;
+      if (world.hit(x, y, z, 0, 0.01) || world.car_at(cars, x, y, z, 0, 1.15)) return false;
+    }
     return true;
   });
 }
@@ -186,16 +222,21 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
     if (data.type === 'avatar' && !room.playing && [0, 1, 2, 3, 4, 5, 6].includes(data.avatar)) player.avatar = data.avatar;
     if (data.type === 'start' && !room.playing && room.players[0] === player && room.players.length >= 1) start_match(room, data);
     if (!room.playing || !player.alive) return;
-    if (data.type === 'move' && [data.x, data.z, data.angle].every(Number.isFinite)) {
+    if (data.type === 'stand') player.down = 0;
+    if (data.type === 'reload' && ammo_rules[data.gun]) player.reloading = { gun: data.gun, until: Date.now() + rule(player, data.gun)[1] * 0.8 };
+    if (data.type === 'move' && data.seq === player.seq && [data.x, data.z, data.angle].every(Number.isFinite)) {
+      // a knocked down player stays where the car left them
+      if (player.down) Object.assign(data, { x: player.x, y: player.y, z: player.z, stance: 2, moving: false });
       const now = Date.now();
-      if (Math.hypot(data.x - player.x, data.z - player.z) > (player.car === null ? 12 : 32) * (now - player.moved) / 1000 + 1.5) return send(player, { type: 'correct', x: player.x, y: player.y, z: player.z });
+      if (Math.hypot(data.x - player.x, data.z - player.z) > (player.car === null ? 12 : 32) * (now - player.moved) / 1000 + 1.5) return send(player, { type: 'correct', seq: player.seq, x: player.x, y: player.y, z: player.z, car: player.car, down: !!player.down });
       const speed = Math.hypot(data.x - player.x, data.z - player.z) / Math.max(0.05, (now - player.moved) / 1000);
       player.moved = now;
       Object.assign(player, { x: data.x, z: data.z, angle: data.angle, pitch: Number(data.pitch) || 0, y: Number(data.y) || 0, stance: [0, 1, 2].includes(data.stance) ? data.stance : 0, moving: !!data.moving, sprint: !!data.sprint, ready: !!data.ready });
       if (player.owned.includes(data.gun)) player.gun = data.gun;
+      if (player.reloading && player.reloading.gun !== player.gun) player.reloading = null;
       const car = room.cars.find(c => c.id === player.car);
       if (car) Object.assign(car, { x: player.x, z: player.z, angle: Number(data.heading) || 0 });
-      if (car && speed > 6) ram(room, player, speed, now);
+      if (car && speed > 0.5) ram(room, player, car, speed, now);
       player.peak = Math.max(player.peak, player.y);
       if (player.y - room.world.ground(player.x, player.y, player.z) < 0.15) {
         const drop = player.peak - player.y;
@@ -203,29 +244,37 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
         if (drop > 10) { hurt(room, player, (drop - 10) * 5, null, 'fell too far'); check_winner(room); }
       }
     }
-    if (data.type === 'shot' && player.gun && player.car === null && Array.isArray(data.hits)) {
-      const delay = { Pistol: 220, Rifle: 130, Shotgun: 900, SMG: 80, Sniper: 1500 }[player.gun];
+    if (data.type === 'shot' && !player.down && player.car === null && Array.isArray(data.hits)) {
+      if (player.owned.includes(data.gun)) player.gun = data.gun;
+      if (!player.gun) return;
+      const [mag, , delay] = rule(player, player.gun);
       if (Date.now() - player.fired < delay * 0.5) return;
+      if (player.reloading?.gun === player.gun && Date.now() >= player.reloading.until) { player.used[player.gun] = 0; player.reloading = null; }
+      if ((player.used[player.gun] || 0) >= mag) return;
+      player.used[player.gun] = (player.used[player.gun] || 0) + 1;
+      const ends = Array.isArray(data.ends) ? data.ends.slice(0, 8).filter(e => Array.isArray(e) && e.every(Number.isFinite)) : [];
       player.fired = Date.now();
-      broadcast(room, { type: 'shot', id: player.id, gun: player.gun, flesh: data.hits.length > 0, ends: Array.isArray(data.ends) ? data.ends.slice(0, 8) : [] });
+      broadcast(room, { type: 'shot', id: player.id, gun: player.gun, flesh: data.hits.length > 0, ends });
       data.hits.slice(0, player.gun === 'Shotgun' ? 8 : 1).forEach(hit => {
         const id = hit?.id;
         const victim = room.players.find(p => p.id === id && p !== player);
         const range = { Pistol: 40, SMG: 35, Rifle: 70, Sniper: 180, Shotgun: player.kits.includes('Shotgun') ? 24 : 18 }[player.gun];
-        if (!victim || Math.hypot(victim.x - player.x, victim.z - player.z) > range + 2 || !clear(room.world, player, victim)) return;
+        if (!victim || Math.hypot(victim.x - player.x, victim.z - player.z) > range + 2 || !clear(room, player, victim)) return;
+        // one of the bullets has to end at the victim, with some slack for lag
+        if (!ends.some(([x, , z]) => Math.hypot(x - victim.x, z - victim.z) < 3)) return;
         const scoped = player.gun === 'Sniper' && hit.head;
         hurt(room, victim, scoped ? 90 : damage[player.gun] * (hit.head ? 2 : 1), player, undefined, scoped);
       });
       check_winner(room);
     }
-    if (data.type === 'bomb' && player.bombs > 0 && Number.isFinite(player.angle)) {
+    if (data.type === 'bomb' && !player.down && player.bombs > 0 && Number.isFinite(player.angle)) {
       player.bombs--;
       const from = { x: player.x, y: player.y + 1.5, z: player.z };
       const { x, y, z } = room.world.throw_to(from.x, from.y, from.z, player.angle, player.pitch || 0);
       broadcast(room, { type: 'bomb', from, x, y, z });
       setTimeout(() => {
         if (!room.playing) return;
-        room.players.forEach(p => { if (p !== player && Math.hypot(p.x - x, p.z - z) <= 8 && clear(room.world, { x, y: y - 1, z }, p)) hurt(room, p, 50, player); });
+        room.players.forEach(p => { if (p !== player && Math.hypot(p.x - x, p.z - z) <= 8 && clear(room, { x, y: y - 1, z }, p)) hurt(room, p, 50, player); });
         check_winner(room);
       }, 1500);
     }
@@ -234,15 +283,18 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
       player.health = Math.min(100, player.health + 25);
     }
     if (data.type === 'drive') {
+      if (player.down) return;
       if (player.car !== null) return leave_car(room, player);
-      const car = room.cars.find(c => c.driver === null && Math.hypot(c.x - player.x, c.z - player.z) < 4);
-      if (car && player.y < 1) { car.driver = player.id; player.car = car.id; }
+      const near = c => Math.hypot(c.x - player.x, c.z - player.z);
+      const car = room.cars.filter(c => c.driver === null && near(c) < 4).sort((a, b) => near(a) - near(b))[0];
+      if (car && player.y < 1) { car.driver = player.id; player.car = car.id; place(player, { x: car.x, y: 0, z: car.z }); }
     }
     if (data.type === 'pick') pick(room, player, data);
   });
   socket.on('close', () => {
     if (!room) return;
-    if (room.playing) leave_car(room, player);
+    const car = room.playing && room.cars.find(c => c.id === player.car);
+    if (car) car.driver = null;
     room.players.splice(room.players.indexOf(player), 1);
     if (!room.players.some(p => !p.bot)) return rooms.delete(room.code);
     check_winner(room);

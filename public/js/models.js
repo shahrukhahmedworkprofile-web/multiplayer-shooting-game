@@ -63,10 +63,10 @@ export function item_mesh(type, group) {
     for (const x of [-0.12, 0, 0.12]) box(0.05, 0.14, 0.05, paint(0xd4a94a, 1, 0.3), x, 0.2, 0, group);
   } else { const gun = make_gun(item.type, group); gun.rotation.y = Math.PI / 2; gun.scale.setScalar(1.4); }
   const color = item.type.endsWith('Kit') ? 0xc04dff : { Medkit: 0x4dff6a, Armour: 0x4db8ff, Bomb: 0xff5a3d }[item.type] || 0xffd23d;
-  add(new THREE.TorusGeometry(0.45, 0.02, 6, 32), new THREE.MeshBasicMaterial({ color }), 0, -0.45, 0, group).rotation.x = Math.PI / 2;
+  return color;
 }
 export function make_armour(model, bones) {
-  const black = paint(0x141518, 0.3, 0.6), gear = [], skins = [], head = new THREE.Box3();
+  const black = paint(0x141518, 0.3, 0.6), gear = [], skins = [], eyes = new THREE.Box3(), heads = [], covered = [];
   model.traverse(o => o.isSkinnedMesh && skins.push(o));
   model.updateMatrixWorld(true);
   for (const mesh of skins) {
@@ -79,7 +79,11 @@ export function make_armour(model, bones) {
     });
     const raw = i => new THREE.Vector3().fromBufferAttribute(position, i);
     const posed = i => mesh.localToWorld(mesh.applyBoneTransform(i, raw(i)));
-    names.forEach((name, i) => name === 'Head' && head.expandByPoint(posed(i)));
+    if (names.filter(n => n === 'Head').length > names.length * 0.6) {
+      const eye = /^(Eye|Brown)$/.test(mesh.material.name);
+      if (eye) names.forEach((_, i) => eyes.expandByPoint(posed(i)));
+      else if (!/Eyebrows/.test(mesh.material.name)) heads.push({ mesh, names, posed, raw });
+    }
     const index = mesh.geometry.index?.array || [...names.keys()], kept = [];
     for (let t = 0; t < index.length; t += 3) {
       const face = [index[t], index[t + 1], index[t + 2]];
@@ -101,13 +105,37 @@ export function make_armour(model, bones) {
     coat.castShadow = true; coat.frustumCulled = false;
     gear.push(coat);
   }
-  const size = head.getSize(new THREE.Vector3()), radius = Math.min(0.2, Math.max(size.x, size.z) * 0.54);
-  const helmet = new THREE.Group();
-  head.getCenter(helmet.position).y = head.max.y - radius * 0.75;
-  add(new THREE.SphereGeometry(radius, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), black, 0, 0, 0, helmet);
-  add(new THREE.TorusGeometry(radius, 0.012, 8, 24), black, 0, 0, 0, helmet).rotation.x = Math.PI / 2;
+  // one helmet size for everybody, seated from the eyes so hats and hair don't change it
+  const radius = 0.142, helmet = new THREE.Group();
+  eyes.getCenter(helmet.position);
+  helmet.position.y += 0.04;
+  helmet.position.z -= 0.09;
+  add(new THREE.SphereGeometry(radius, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.53), black, 0, 0, 0, helmet);
+  add(new THREE.TorusGeometry(radius * 0.99, 0.012, 8, 28), black, 0, -0.01, 0, helmet).rotation.x = Math.PI / 2;
+  // while the helmet is on, hair and skin above the rim are pressed under it and hard hats come off
+  for (const { mesh, names, posed, raw } of heads) {
+    covered.push(mesh);
+    if (mesh.material.name === 'Worker_Yellow') continue;
+    const shell = mesh.geometry.clone(), bone = mesh.skeleton.bones.findIndex(b => b.name === 'Head');
+    const to_world = new THREE.Matrix4().multiplyMatrices(mesh.matrixWorld, mesh.bindMatrixInverse)
+      .multiply(new THREE.Matrix4().multiplyMatrices(mesh.skeleton.bones[bone].matrixWorld, mesh.skeleton.boneInverses[bone])).multiply(mesh.bindMatrix);
+    const back = to_world.invert();
+    for (let i = 0; i < names.length; i++) {
+      const at = posed(i), from = at.clone().sub(helmet.position);
+      if (from.y < 0.005 || from.length() < radius * 0.93) continue;
+      const moved = helmet.position.clone().add(from.setLength(radius * 0.93));
+      shell.attributes.position.setXYZ(i, ...raw(i).add(moved.applyMatrix4(back).sub(at.applyMatrix4(back))).toArray());
+    }
+    shell.computeVertexNormals();
+    const pressed = new THREE.SkinnedMesh(shell, mesh.material);
+    pressed.position.copy(mesh.position); pressed.quaternion.copy(mesh.quaternion); pressed.scale.copy(mesh.scale);
+    mesh.parent.add(pressed);
+    pressed.bind(mesh.skeleton, mesh.bindMatrix);
+    pressed.castShadow = true; pressed.frustumCulled = false;
+    gear.push(pressed);
+  }
   model.add(helmet);
   helmet.updateMatrixWorld(true);
   bones.Head.attach(helmet);
-  return [...gear, helmet];
+  return { gear: [...gear, helmet], covered };
 }

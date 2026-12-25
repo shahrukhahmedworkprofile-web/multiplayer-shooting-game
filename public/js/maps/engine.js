@@ -61,7 +61,22 @@
     }
     return { x, y, z };
   };
-  return { name: layout.name, half_size, floor_height, houses, boxes, trees, bushes, rocks, fields, hidden, hit, ground, throw_to };
+  // cars are boxes 2.4 wide and 3.9 long, turned by their angle. a car is { x, z, angle }
+  const in_car = (c, x, z, pad = 0) => {
+    const dx = x - c.x, dz = z - c.z, s = Math.sin(c.angle), k = Math.cos(c.angle);
+    return Math.abs(dx * k - dz * s) < 1.2 + pad && Math.abs(dx * s + dz * k) < 1.95 + pad;
+  };
+  const car_at = (cars, x, y, z, pad = 0, top = 1.4) => y < top ? cars.find(c => in_car(c, x, z, pad)) : undefined;
+  // a point in car space (right, forward) as a world position
+  const car_spot = (c, side, ahead) => ({ x: c.x + Math.cos(c.angle) * side + Math.sin(c.angle) * ahead, z: c.z - Math.sin(c.angle) * side + Math.cos(c.angle) * ahead });
+  const car_points = car => [-1.15, -0.575, 0, 0.575, 1.15].flatMap(side => [-1.9, -1.27, -0.63, 0, 0.63, 1.27, 1.9].map(ahead => car_spot(car, side, ahead)));
+  const car_walls = car => car_points(car).some(p => Math.abs(p.x) > half_size || Math.abs(p.z) > half_size || hit(p.x, 0.3, p.z, 0.05, 1.2));
+  const car_touches = (car, other) => car_points(car).some(p => in_car(other, p.x, p.z)) || car_points(other).some(p => in_car(car, p.x, p.z));
+  // walking into a car is blocked, walking away from one you overlap is allowed
+  const walk_blocked = (cars, from_x, from_z, x, y, z) => cars.some(c => y < 1.4 && in_car(c, x, z, 0.35) && !(in_car(c, from_x, from_z, 0.35) && Math.hypot(x - c.x, z - c.z) > Math.hypot(from_x - c.x, from_z - c.z)));
+  // first free place around a car for a person to stand or lie
+  const beside = (car, cars, spots) => spots.map(([side, ahead]) => car_spot(car, side, ahead)).find(p => Math.abs(p.x) < half_size && Math.abs(p.z) < half_size && !hit(p.x, 0.4, p.z, 0.35, 1.4) && !car_at(cars, p.x, 0, p.z, 0.3));
+  return { name: layout.name, half_size, floor_height, houses, boxes, trees, bushes, rocks, fields, hidden, hit, ground, throw_to, in_car, car_at, car_walls, car_touches, walk_blocked, beside };
   }
   if (typeof module !== 'undefined') module.exports = make; else root.make_world = name => make(root.layouts[name]);
 })(this);

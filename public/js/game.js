@@ -30,7 +30,7 @@ const stat = type => me?.kits?.includes(type) ? { ...guns[type], ...kits[type] }
 const tints = [['Ranger', 0xffffff], ['Desert', 0xe0b878], ['Arctic', 0xa9c8ff], ['Crimson', 0xff8a7a]];
 let avatar = 0, socket, me = null, snapshot = [], radius = 100, watch_id = null, mouse_down = false, zooming = false, muted = false, audio, last_shot = 0, last_send = 0, last_time = 0;
 const keys = {}, soldiers = new Map(), items = new Map();
-let cars = [], drop = null, engine = null, effects = [], result_text = '', reload_until = 0, reload_gun = null, jump_at = 0, bloom = 0;
+let car_drivers = [], cars = [], drop = null, engine = null, effects = [], result_text = '', reload_until = 0, reload_gun = null, jump_at = 0, bloom = 0;
 const ammo = {};
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -54,10 +54,10 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8f6a, 2.2));
 const sun = new THREE.DirectionalLight(0xfff4d6, 1.8);
 sun.position.set(90, 130, 50);
 sun.castShadow = true;
-Object.assign(sun.shadow.camera, { left: -240, right: 240, top: 240, bottom: -240, far: 500 });
-sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, far: 500 });
+sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.bias = -0.0005;
-scene.add(sun);
+scene.add(sun, sun.target);
 
 let level = [];
 function build_map() {
@@ -81,7 +81,7 @@ function make_soldier(data) {
     bones[`LowerLeg${k}`].attach(ankle);
     bones[`Ankle${k}`] = ankle;
   }
-  const gear = make_armour(model, bones);
+  const { gear, covered } = make_armour(model, bones);
   const mixer = new THREE.AnimationMixer(body), actions = {};
   for (const c of assets[index].animations) actions[c.name.split('|').pop()] = mixer.clipAction(c);
   actions.Death.setLoop(THREE.LoopOnce); actions.Death.clampWhenFinished = true;
@@ -93,7 +93,7 @@ function make_soldier(data) {
   group.add(model, hand, label);
   group.position.set(data.x, data.y, data.z);
   scene.add(group);
-  return { mixer, actions, group, model, bones, gear, saved: [], hand, label, canvas, phase: 0, land: 0, air: false, last: group.position.clone() };
+  return { mixer, actions, group, model, bones, gear, covered, saved: [], hand, label, canvas, phase: 0, land: 0, air: false, last: group.position.clone() };
 }
 function pose(s, data, dt) {
   const stance = data.stance || 0, gun = data.gun;
@@ -101,8 +101,9 @@ function pose(s, data, dt) {
   s.last.set(data.x, data.y, data.z);
   s.saved.forEach(([b, q, p]) => { b.quaternion.copy(q); b.position.copy(p); });
   s.saved = [];
-  if (data.moving) s.phase += Math.min(moved, 0.3) * 2.6;
-  const name = !data.alive ? 'Death' : stance === 2 ? 'Idle_Neutral' : data.moving ? (data.sprint ? 'Run' : gun ? 'Run_Shoot' : 'Walk') : gun ? 'Idle_Gun_Pointing' : 'Idle_Neutral';
+  const driving = data.car != null;
+  if (data.moving && !driving) s.phase += Math.min(moved, 0.3) * 2.6;
+  const name = !data.alive ? 'Death' : driving || stance === 2 ? 'Idle_Neutral' : data.moving ? (data.sprint ? 'Run' : gun ? 'Run_Shoot' : 'Walk') : gun ? 'Idle_Gun_Pointing' : 'Idle_Neutral';
   if (s.clip !== name) { s.actions[s.clip]?.fadeOut(0.2); s.actions[name].reset().fadeIn(0.2).play(); s.clip = name; }
   s.mixer.update(dt);
   s.model.rotation.x = stance === 2 ? Math.PI / 2 : 0;
@@ -113,7 +114,7 @@ function pose(s, data, dt) {
   const dir = (x, y, z) => v(x, y, z).applyQuaternion(s.group.quaternion);
   const spot = (x, y, z) => s.group.localToWorld(v(x, y, z));
   s.group.updateMatrixWorld(true);
-  if (data.car != null) return sit(s, keep, dir, spot);
+  if (driving) return sit(s, keep, dir, spot);
   const air = data.y - world.ground(data.x, data.y, data.z) > 0.25;
   if (stance === 1 || (air && !stance)) {
     const ankles = ['L', 'R'].map(k => b[`Ankle${k}`].getWorldPosition(v()));
@@ -171,16 +172,21 @@ function pose(s, data, dt) {
 }
 function sit(s, keep, dir, spot) {
   const b = s.bones;
-  s.model.position.y = -0.15;
   s.hand.visible = false;
   s.group.updateMatrixWorld(true);
+  // lower the hips onto the seat, whatever the height of the character
+  const hips = s.group.worldToLocal(b.UpperLegL.getWorldPosition(v()));
+  s.model.position.set(0, 1 - hips.y, -0.36 - hips.z);
+  s.group.updateMatrixWorld(true);
+  keep(b.Abdomen);
+  point(b.Abdomen, b.Torso, dir(0, 1, 0.16));
   for (const [k, side] of [['L', 1], ['R', -1]]) {
     const leg = [b[`UpperLeg${k}`], b[`LowerLeg${k}`], b[`Ankle${k}`]], foot = b[`Foot${k}`];
     const arm = [b[`UpperArm${k}`], b[`LowerArm${k}`], b[`Wrist${k}`]];
     keep(leg[0], leg[1], foot, arm[0], arm[1]);
-    reach(...leg, leg[2].getWorldPosition(v()).add(dir(0, 0.4, 0.65)), dir(0, 1, 0.3));
+    reach(...leg, spot(side * 0.2, 0.75, 0.32), dir(side * 0.1, 1, 0.3));
     foot.position.copy(foot.parent.worldToLocal(leg[2].getWorldPosition(v())));
-    reach(...arm, spot(side * 0.18, 1.2, 0.5), dir(side, -0.3, 0));
+    reach(...arm, spot(side * 0.17, 1.33, 0.21), dir(side, -0.5, 0));
   }
 }
 function update_soldier(data, dt) {
@@ -198,6 +204,7 @@ function update_soldier(data, dt) {
     cars[data.car].position.set(p.x, 0, p.z);
   }
   s.gear.forEach(g => g.visible = data.armour > 0);
+  s.covered.forEach(g => g.visible = !(data.armour > 0));
   if (s.gun !== data.gun) {
     s.hand.clear();
     if (data.gun) make_gun(data.gun, s.hand);
@@ -320,35 +327,72 @@ function add_car({ id, x, z, angle }) {
   block(1.66, 0.06, 0.06, chrome, 0, 1.47, 0.7);
   for (const end of [-1.9, 1.9]) block(1.95, 0.2, 0.16, chrome, 0, 0.52, end);
   block(0.7, 0.7, 0.14, dark, 0, 0.95, -0.75);
-  add(new THREE.TorusGeometry(0.2, 0.035, 8, 20), dark, 0, 1.2, 0.5, car).rotation.x = -0.4;
+  add(new THREE.TorusGeometry(0.19, 0.03, 8, 20), dark, 0, 1.33, 0.24, car).rotation.x = -0.4;
+  block(0.06, 0.06, 0.5, dark, 0, 1.24, 0.47);
+  block(0.7, 0.22, 0.5, dark, 0, 0.78, -0.45);
   car.position.set(x, 0, z);
   car.rotation.y = angle;
   scene.add(car);
   return car;
 }
+const car_data = skip => cars.map((c, i) => ({ id: i, x: c.position.x, z: c.position.z, angle: c.rotation.y })).filter(c => c.id !== skip);
 function drive(dt) {
-  const car = cars[me.car];
+  const car = cars[me.car], others = car_data(me.car);
   me.drive_speed += ((!!keys.w - !!keys.s) * 22 - me.drive_speed) * Math.min(1, dt * 1.2);
   const turn = (!!keys.a - !!keys.d) * dt * 1.8 * Math.max(-1, Math.min(1, me.drive_speed / 8));
-  car.rotation.y += turn;
-  me.yaw += turn;
-  const x = me.x + Math.sin(car.rotation.y) * me.drive_speed * dt, z = me.z + Math.cos(car.rotation.y) * me.drive_speed * dt;
-  if (Math.abs(x) < world.half_size && Math.abs(z) < world.half_size && !world.hit(x, 0.3, z, 1.3, 1.2)) { me.x = x; me.z = z; }
-  else me.drive_speed = 0;
+  const now = { x: me.x, z: me.z, angle: car.rotation.y }, angle = now.angle + turn;
+  const next = { x: me.x + Math.sin(angle) * me.drive_speed * dt, z: me.z + Math.cos(angle) * me.drive_speed * dt, angle };
+  const gap = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  const stopped = (world.car_walls(next) && !world.car_walls(now)) || others.some(o => world.car_touches(next, o) && !(world.car_touches(now, o) && gap(next, o) > gap(now, o)));
+  if (stopped) me.drive_speed = 0;
+  else {
+    me.x = next.x; me.z = next.z;
+    car.rotation.y = angle;
+    me.yaw += turn;
+  }
   Object.assign(me, { y: 0, vy: 0, peak: 0 });
   car.position.set(me.x, 0, me.z);
 }
-function engine_sound() {
+// engine: two tones and a low rumble through a filter, pulsing like cylinders firing
+function make_engine() {
+  const gain = audio.createGain(), pulse = audio.createGain(), filter = audio.createBiquadFilter(), lfo = audio.createOscillator(), depth = audio.createGain();
+  const tones = [['sawtooth', 1, 0.3], ['square', 0.5, 0.25], ['triangle', 2.01, 0.15]].map(([type, ratio, level]) => {
+    const tone = audio.createOscillator(), mix = audio.createGain();
+    tone.type = type;
+    mix.gain.value = level;
+    tone.connect(mix).connect(filter);
+    tone.start();
+    return { tone, ratio };
+  });
+  filter.type = 'lowpass';
+  filter.Q.value = 1.2;
+  pulse.gain.value = 0.75;
+  depth.gain.value = 0.25;
+  lfo.connect(depth).connect(pulse.gain);
+  lfo.start();
+  gain.gain.value = 0;
+  filter.connect(pulse).connect(gain).connect(audio.destination);
+  return { gain, filter, lfo, tones, spots: new Map(), rev: 0 };
+}
+function engine_sound(dt) {
   if (!audio) return;
-  if (!engine) {
-    engine = { tone: audio.createOscillator(), gain: audio.createGain() };
-    engine.tone.type = 'sawtooth';
-    engine.tone.connect(engine.gain).connect(audio.destination);
-    engine.tone.start();
+  engine ||= make_engine();
+  let near = 35, speed = 0;
+  const drivers = me?.alive ? snapshot.filter(p => p.alive && p.car != null && p.id !== me.id) : [];
+  if (me?.alive && me.car != null) { near = 0; speed = Math.abs(me.drive_speed); }
+  else for (const p of drivers) {
+    const distance = Math.hypot(p.x - me.x, p.z - me.z), last = engine.spots.get(p.id);
+    if (distance < near) { near = distance; speed = last ? Math.min(22, Math.hypot(p.x - last.x, p.z - last.z) * 20) : 0; }
   }
-  const near = me?.alive ? Math.min(...snapshot.filter(p => p.alive && p.car !== null).map(p => Math.hypot(p.x - me.x, p.z - me.z)), 40) : 40;
-  engine.gain.gain.value = muted ? 0 : 0.08 * (1 - near / 40) * Number($('#volume').val());
-  engine.tone.frequency.value = 55 + (me?.car != null ? Math.abs(me.drive_speed) * 5 : 30);
+  snapshot.forEach(p => p.car != null && engine.spots.set(p.id, p));
+  engine.rev += (speed - engine.rev) * Math.min(1, dt * 3);
+  // three gears: the pitch climbs, drops at each change and climbs again
+  const gear = Math.min(2, Math.floor(engine.rev / 8)), pitch = 42 + (engine.rev - gear * 8) * 4.5 + gear * 9;
+  const now = audio.currentTime, level = muted ? 0 : 0.16 * (1 - near / 35) * Number($('#volume').val());
+  engine.gain.gain.setTargetAtTime(level, now, 0.12);
+  engine.tones.forEach(({ tone, ratio }) => tone.frequency.setTargetAtTime(pitch * ratio, now, 0.06));
+  engine.filter.frequency.setTargetAtTime(220 + pitch * 3.5, now, 0.08);
+  engine.lfo.frequency.setTargetAtTime(pitch / 2, now, 0.08);
 }
 function show_drop({ x, z }) {
   const crate = add(new THREE.BoxGeometry(1.4, 1.4, 1.4), paint(0xd99a1e), x, 60, z);
@@ -377,6 +421,17 @@ function explode(message) {
   } });
 }
 
+// free what belongs only to this object. character meshes are shared and stay
+const dispose = root => root.traverse(o => {
+  if (o.isSprite) { o.material.map?.dispose(); o.material.dispose(); }
+  else if (o.isMesh && !o.isSkinnedMesh) o.geometry.dispose();
+});
+function remove_soldier(s) {
+  dispose(s.group);
+  s.gear.forEach(g => g.isSkinnedMesh && g.geometry.dispose());
+  s.model.traverse(o => o.isSkinnedMesh && o.skeleton.dispose());
+  scene.remove(s.group);
+}
 const send = data => socket?.readyState === 1 && socket.send(JSON.stringify(data));
 function show_menu(title) {
   document.exitPointerLock();
@@ -385,10 +440,10 @@ function show_menu(title) {
 }
 function add_item(item) {
   const group = new THREE.Group();
-  item_mesh(item.type, group);
+  const color = item_mesh(item.type, group);
   const label = text_sprite(item.type === 'Bomb' ? 'Grenade' : item.type, 1.3);
   label.position.y = 0.55;
-  const glow_ball = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffe27a, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const glow_ball = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 8), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false }));
   group.add(label, glow_ball);
   group.position.set(item.x, item.y + 0.5, item.z);
   scene.add(group);
@@ -407,16 +462,16 @@ function on_message({ data }) {
   }
   if (message.type === 'start') {
     if (message.map !== world.name) { world = window.make_world(message.map); build_map(); }
-    soldiers.forEach(s => scene.remove(s.group));
+    soldiers.forEach(remove_soldier);
     soldiers.clear();
-    items.forEach(item => scene.remove(item.group));
+    items.forEach(item => { scene.remove(item.group); dispose(item.group); });
     items.clear();
     message.items.forEach(add_item);
-    cars.forEach(c => scene.remove(c));
+    cars.forEach(c => { scene.remove(c); dispose(c); });
     cars = message.cars.map(add_car);
     deaths = [];
     drop = null;
-    me = { id: message.id, x: message.x, y: 0, z: message.z, vy: 0, stance: 0, yaw: Math.atan2(-message.x, -message.z), pitch: 0, health: 100, gun: null, owned: [], armour: 0, bombs: 0, meds: 0, kits: [], stamina: 100, alive: true, kills: 0, car: null, drive_speed: 0 };
+    me = { id: message.id, x: message.x, y: 0, z: message.z, vy: 0, stance: 0, yaw: Math.atan2(-message.x, -message.z), pitch: 0, health: 100, gun: null, owned: [], armour: 0, bombs: 0, meds: 0, kits: [], stamina: 100, alive: true, kills: 0, car: null, drive_speed: 0, seq: 0, down: false };
     snapshot = [];
     watch_id = null;
     result_text = '';
@@ -430,15 +485,20 @@ function on_message({ data }) {
   }
   if (message.type === 'snapshot' && me) {
     snapshot = message.players;
+    car_drivers = message.cars.map(c => c.driver);
     message.cars.forEach(c => { if (c.driver !== me.id) { cars[c.id].position.set(c.x, 0, c.z); cars[c.id].rotation.y = c.angle; } });
     radius = message.radius;
     $('#zone').text(message.zone);
     const mine = snapshot.find(p => p.id === me.id);
-    if (mine) Object.assign(me, { health: mine.health, alive: mine.alive, kills: mine.kills, owned: mine.owned, kits: mine.kits, armour: mine.armour, bombs: mine.bombs, meds: mine.meds, gun: mine.gun || me.gun, car: mine.car });
+    if (mine) Object.assign(me, { health: mine.health, alive: mine.alive, kills: mine.kills, owned: mine.owned, kits: mine.kits, armour: mine.armour, bombs: mine.bombs, meds: mine.meds, gun: me.owned.includes(me.gun) ? me.gun : mine.gun, car: mine.car });
     if (mine && !me.owned.includes(me.gun)) me.gun = mine.gun;
-    me.gun = me.gun || me.owned[0] || null;
+    me.gun = me.owned.includes(me.gun) ? me.gun : me.owned[0] || null;
   }
-  if (message.type === 'correct' && me) Object.assign(me, { x: message.x, y: message.y, z: message.z, vy: 0 });
+  if (message.type === 'correct' && me) {
+    Object.assign(me, { x: message.x, y: message.y, z: message.z, vy: 0, peak: 0, seq: message.seq, car: message.car, down: message.down });
+    if (message.down) { me.stance = 2; jump_at = 0; }
+    if (message.car === null) me.drive_speed = 0;
+  }
   if (message.type === 'added') add_item(message.item);
   if (message.type === 'picked') {
     if (message.id === me?.id && message.swapped && !message.swapped.endsWith('Kit')) { me.owned = me.owned.map(g => g === me.gun ? message.swapped : g); me.gun = message.swapped; }
@@ -447,6 +507,7 @@ function on_message({ data }) {
       const burst = piece(new THREE.SphereGeometry(0.5, 16, 12), new THREE.MeshBasicMaterial({ color: 0xfff1a0, transparent: true, depthWrite: false }), got.group.position);
       effects.push({ time: 0, meshes: [burst], step: t => { burst.scale.setScalar(1 + t * 4); burst.material.opacity = Math.max(0, 0.7 - t * 1.75); return t > 0.4; } });
       scene.remove(got.group);
+      dispose(got.group);
     }
     items.delete(message.item_id);
   }
@@ -499,11 +560,12 @@ function on_message({ data }) {
 function reload(now) {
   if (!me.gun || reload_gun === me.gun || (ammo[me.gun] ?? stat(me.gun).mag) === stat(me.gun).mag) return;
   reload_gun = me.gun;
+  send({ type: 'reload', gun: me.gun });
   reload_until = now + stat(me.gun).reload;
   play_sound(0.25, 900);
 }
 function shoot(now) {
-  if (!me.gun || me.car !== null) return;
+  if (!me.gun || me.car !== null || me.down) return;
   const gun = stat(me.gun);
   if ( now - last_shot < gun.delay || reload_gun === me.gun) return;
   if (ammo[me.gun] === 0) return reload(now);
@@ -513,6 +575,7 @@ function shoot(now) {
   const muzzle = [me.x + Math.sin(me.yaw) * 0.6, me.y + heights[me.stance] - 0.4, me.z + Math.cos(me.yaw) * 0.6];
   const spread = (gun.spread + bloom) * (zooming ? 0.15 : 1) * (me.stance ? 0.6 : 1);
   const hits = [], ends = [];
+  const solid = car_data().filter(c => !world.in_car(c, me.x, me.z));
   for (let i = 0; i < gun.pellets; i++) {
     const direction = aim.clone();
     for (const axis of ['x', 'y', 'z']) direction[axis] += (Math.random() - 0.5) * spread;
@@ -522,7 +585,7 @@ function shoot(now) {
     let victim = null;
     for (let distance = eye.distanceTo(new THREE.Vector3(...muzzle)); distance < gun.range && !victim; distance += 0.2) {
       target.copy(eye).addScaledVector(direction, distance);
-      if (target.y < 0 || world.hit(target.x, target.y, target.z, 0, 0.01)) break;
+      if (target.y < 0 || world.hit(target.x, target.y, target.z, 0, 0.01) || world.car_at(solid, target.x, target.y, target.z, 0, 1.15)) break;
       victim = snapshot.find(p => p.id !== me.id && p.alive && Math.hypot(p.x - target.x, p.z - target.z) < (p.stance === 2 ? 0.8 : 0.45) && target.y > p.y + (p.car === null ? 0 : 1) && target.y < p.y + heights[p.stance]);
     }
     if (victim) hits.push({ id: victim.id, head: target.y > victim.y + heights[victim.stance] - 0.35 });
@@ -534,17 +597,17 @@ function shoot(now) {
   bloom = Math.min(0.05, bloom + gun.kick * 0.6);
   if (hits.length) $('#aim').css('color', hits.some(h => h.head) ? '#ff2b2b' : '#ffb02b');
   setTimeout(() => $('#aim').css('color', ''), 180);
-  send({ type: 'shot', hits, ends });
+  send({ type: 'shot', gun: me.gun, hits, ends });
 }
 function move(dt, now) {
   if (me.car !== null) {
     drive(dt);
     if (now - last_send < 50) return;
     last_send = now;
-    return send({ type: 'move', x: me.x, y: 0, z: me.z, angle: me.yaw, heading: cars[me.car].rotation.y });
+    return send({ type: 'move', seq: me.seq, gun: me.gun, x: me.x, y: 0, z: me.z, angle: me.yaw, heading: cars[me.car].rotation.y });
   }
   me.drive_speed = 0;
-  const forward = !!keys.w - !!keys.s, side = !!keys.d - !!keys.a;
+  const forward = me.down ? 0 : !!keys.w - !!keys.s, side = me.down ? 0 : !!keys.d - !!keys.a;
   const speed = (zooming && me.gun === 'Sniper' ? 0 : 7) * (guns[me.gun]?.speed || 1.1) * [1, 0.45, 0.14][me.stance] ;
   const moving = !!(forward || side);
   if (me.stamina <= 0) me.tired = true; else if (me.stamina > 25) me.tired = false;
@@ -552,7 +615,8 @@ function move(dt, now) {
   me.stamina = Math.max(0, Math.min(100, me.stamina + (me.sprint ? -22 : 14) * dt))
   const step = speed * (me.sprint ? 1.55 : 1) * dt / (Math.hypot(forward, side) || 1);
   const x = me.x + (Math.sin(me.yaw) * forward - Math.cos(me.yaw) * side) * step, z = me.z + (Math.cos(me.yaw) * forward + Math.sin(me.yaw) * side) * step;
-  const free = (px, pz) => Math.abs(px) < world.half_size && Math.abs(pz) < world.half_size && !world.hit(px, me.y + 0.44, pz, 0.35, heights[me.stance] - 0.44);
+  const parked = car_data();
+  const free = (px, pz) => !world.walk_blocked(parked, me.x, me.z, px, me.y, pz) && Math.abs(px) < world.half_size && Math.abs(pz) < world.half_size && !world.hit(px, me.y + 0.44, pz, 0.35, heights[me.stance] - 0.44);
   if (free(x, me.z)) me.x = x;
   if (free(me.x, z)) me.z = z;
   const floor = world.ground(me.x, me.y, me.z);
@@ -561,7 +625,7 @@ function move(dt, now) {
   me.y += me.vy * dt;
   if (me.y <= floor) { me.y = floor; me.vy = 0; }
   // bend the knees briefly before leaving the ground
-  if (keys.space && !me.stance && !jump_at && me.y <= floor) jump_at = now + 120;
+  if (keys.space && !me.down && !me.stance && !jump_at && me.y <= floor) jump_at = now + 120;
   if (jump_at && now >= jump_at) { if (me.y <= floor + 0.1) me.vy = 6.8; jump_at = 0; }
   if (reload_gun && (now >= reload_until || reload_gun !== me.gun)) {
     if (reload_gun === me.gun) ammo[me.gun] = stat(me.gun).mag;
@@ -571,13 +635,20 @@ function move(dt, now) {
   if (mouse_down) shoot(now);
   if (now - last_send < 50) return;
   last_send = now;
-  send({ type: 'move', x: me.x, y: me.y, z: me.z, stance: me.stance, angle: me.yaw, pitch: me.pitch, gun: me.gun, moving, sprint: me.sprint, ready: !!jump_at });
+  send({ type: 'move', seq: me.seq, x: me.x, y: me.y, z: me.z, stance: me.stance, angle: me.yaw, pitch: me.pitch, gun: me.gun, moving, sprint: me.sprint, ready: !!jump_at });
   items.forEach(item => { if (Math.hypot(item.x - me.x, item.z - me.z) < 1.3 && Math.abs(item.y - me.y) < 1) send({ type: 'pick', item_id: item.id }); });
 }
 function needs_swap({ type, x, y, z }) {
   if (Math.hypot(x - me.x, z - me.z) >= 1.6 || Math.abs(y - me.y) >= 1) return false;
   if (type.endsWith('Kit')) return me.kits.length >= 2 && !me.kits.includes(type.slice(0, -3));
   return type in guns && me.owned.length >= 4 && !me.owned.includes(type);
+}
+function prompt_text() {
+  if (!me?.alive) return '';
+  if (me.down) return 'You were knocked down. Press Z to stand';
+  if (me.car !== null) return 'Press G to get out';
+  if (me.y < 1 && cars.some((c, i) => car_drivers[i] === null && Math.hypot(c.position.x - me.x, c.position.z - me.z) < 4)) return 'Press G to drive';
+  return [...items.values()].some(needs_swap) ? 'Press E to switch' : '';
 }
 function draw_map() {
   const ctx = $('#map')[0].getContext('2d'), scale = 170 / (world.half_size * 2 + 4);
@@ -607,7 +678,7 @@ function render(now) {
       const target = snapshot.find(p => p.id === watch_id && p.alive && !p.bot) || snapshot.find(p => p.alive && !p.bot);
       if (target) { watch_id = target.id; view = { ...target, yaw: target.angle || 0, pitch: target.pitch || 0 }; }
     }
-    snapshot.forEach(p => update_soldier(p.id === me.id ? { ...p, x: me.x, y: me.y, z: me.z, angle: me.yaw, stance: me.stance, gun: me.gun, sprint: me.sprint, pitch: me.pitch, ready: !!jump_at, moving: !!(keys.w || keys.a || keys.s || keys.d) } : p, dt));
+    snapshot.forEach(p => update_soldier(p.id === me.id ? { ...p, x: me.x, y: me.y, z: me.z, angle: me.yaw, stance: me.stance, gun: me.gun, sprint: me.sprint, pitch: me.pitch, ready: !!jump_at, moving: !me.down && !!(keys.w || keys.a || keys.s || keys.d), car: me.car } : p, dt));
     $('#stats').text('');
     $('.kit').each((i, el) => $(el).text(me.kits[i] ? `${me.kits[i]} kit` : 'Empty kit'));
     $('#score').text(`Alive ${snapshot.filter(p => p.alive).length}/${snapshot.length}  |  Your kills ${me.kills}`);
@@ -648,20 +719,28 @@ function render(now) {
     camera.position.set(Math.sin(now / 12000) * 70, 30, Math.cos(now / 12000) * 70);
     camera.lookAt(0, 2, 0);
   }
-  if (me && soldiers.has(me.id)) soldiers.get(me.id).model.visible = soldiers.get(me.id).hand.visible = !scoped;
+  const own = me && soldiers.get(me.id);
+  if (own) {
+    own.model.visible = !scoped;
+    if (scoped) own.hand.visible = false;
+  }
   $('#scope').prop('hidden', !scoped);
   camera.fov = zooming && me?.alive ? guns[me.gun]?.fov || 50 : 70;
   camera.updateProjectionMatrix();
+  // keep the shadow area around the player, in whole steps so shadow edges don't shimmer
+  sun.target.position.set(Math.round((view?.x || 0) / 4) * 4, 0, Math.round((view?.z || 0) / 4) * 4);
+  sun.position.set(90, 130, 50).add(sun.target.position);
   zone.scale.set(radius, 1, radius);
   items.forEach(item => item.group.position.y = item.y + 0.55 + Math.sin(now / 350 + item.id) * 0.12);
   items.forEach(item => item.label.visible = camera.position.distanceTo(item.group.position) < 18);
   effects = effects.filter(effect => {
     if (!effect.step(effect.time += dt)) return true;
-    effect.meshes.forEach(mesh => { scene.remove(mesh); mesh.traverse(o => o.geometry?.dispose()); });
+    effect.meshes.forEach(mesh => { scene.remove(mesh); dispose(mesh); });
     return false;
   });
-  $('#prompt').toggle(!!me?.alive && [...items.values()].some(needs_swap));
-  engine_sound();
+  const hint = prompt_text();
+  $('#prompt').text(hint).toggle(!!hint);
+  engine_sound(dt);
   const loading = !!(me?.alive && reload_gun);
   $('#reload').toggle(loading);
   if (loading) $('#reload_arc').css('stroke-dashoffset', Math.max(0, (reload_until - now) / stat(reload_gun).reload) * 100);
@@ -717,7 +796,11 @@ addEventListener('keydown', e => {
   if (e.repeat) return;
   const slot = Number(e.code.replace(/Digit|Numpad/, ''));
   if (me.owned[slot - 1]) me.gun = me.owned[slot - 1];
-  if (key === 'c' || key === 'z') {
+  if (me.down && key === 'z') {
+    me.down = false;
+    me.stance = 0;
+    send({ type: 'stand' });
+  } else if (!me.down && me.car === null && (key === 'c' || key === 'z')) {
     const next = me.stance === (key === 'c' ? 1 : 2) ? 0 : key === 'c' ? 1 : 2;
     if (!world.hit(me.x, me.y + 0.4, me.z, 0.3, heights[next] - 0.4)) me.stance = next;
   }
@@ -725,7 +808,7 @@ addEventListener('keydown', e => {
   if (key === 'q') send({ type: 'heal' });
   if (key === 'e') items.forEach(item => { if (Math.hypot(item.x - me.x, item.z - me.z) < 1.6 && Math.abs(item.y - me.y) < 1) send({ type: 'pick', item_id: item.id, swap: true }); });
   if (key === 'r') reload(performance.now());
-  if (key === 'g' && me.alive) { me.stance = 0; send({ type: 'drive' }); }
+  if (key === 'g' && me.alive && !me.down) { me.stance = 0; send({ type: 'drive' }); }
   if (key === 'n') $('#map').toggleClass('full');
   if (key === 'm') muted = !muted;
 });
