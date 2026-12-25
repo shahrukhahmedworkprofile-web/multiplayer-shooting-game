@@ -1,0 +1,113 @@
+import * as THREE from 'three';
+import { paint, add, box, rod } from './helpers.js';
+import { guns } from './config.js';
+export function make_gun(type, parent) {
+  const group = new THREE.Group(), { length } = guns[type];
+  const steel = paint(0x3a3e44, 0.85, 0.35), dark = paint(0x1d1f22, 0.6, 0.5), stock = paint(type === 'Shotgun' ? 0x7a4a24 : type === 'Sniper' ? 0x55603f : 0x2e3128);
+  box(0.07, 0.11, length * 0.5, steel, 0, 0, 0, group);
+  rod(0.018, length * 0.55, dark, 0, 0.025, length * 0.5, group);
+  rod(0.028, 0.08, steel, 0, 0.025, length * 0.77, group);
+  box(0.05, 0.16, 0.07, dark, 0, -0.11, -length * 0.15, group).rotation.x = 0.35;
+  box(0.02, 0.04, 0.02, dark, 0, 0.075, length * 0.2, group);
+  if (type !== 'Pistol') {
+    box(0.06, 0.09, length * 0.3, stock, 0, -0.02, -length * 0.4, group);
+    box(0.065, 0.16, 0.05, dark, 0, -0.04, -length * 0.56, group);
+    box(0.075, 0.07, length * 0.28, stock, 0, -0.015, length * 0.33, group);
+  }
+  if (type === 'Rifle' || type === 'SMG') for (let k = 0; k < 3; k++) box(0.045, 0.08, 0.08, dark, 0, -0.09 - k * 0.065, length * 0.07 + k * k * 0.012, group).rotation.x = -k * 0.18;
+  if (type === 'Sniper') { rod(0.038, 0.32, dark, 0, 0.12, 0, group); rod(0.055, 0.07, dark, 0, 0.12, 0.18, group); }
+  if (type === 'Shotgun') rod(0.022, length * 0.5, steel, 0, -0.025, length * 0.45, group);
+  parent.add(group);
+  return group;
+}
+export function make_grenade(parent) {
+  const group = new THREE.Group(), body = paint(0x46542c, 0.4, 0.6), metal = paint(0x8d9094, 0.9, 0.3);
+  add(new THREE.SphereGeometry(0.13, 16, 12), body, 0, 0, 0, group);
+  add(new THREE.TorusGeometry(0.13, 0.012, 6, 24), paint(0x2c361c), 0, 0, 0, group).rotation.x = Math.PI / 2;
+  box(0.08, 0.07, 0.08, metal, 0, 0.17, 0, group);
+  box(0.03, 0.17, 0.015, metal, 0.075, 0.13, 0, group).rotation.z = 0.45;
+  parent.add(group);
+  return group;
+}
+export function text_sprite(text, width) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  ctx.font = 'bold 34px system-ui';
+  ctx.textAlign = 'center';
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 6;
+  ctx.strokeText(text, 128, 42);
+  ctx.fillStyle = '#fff';
+  ctx.fillText(text, 128, 42);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas) }));
+  sprite.scale.set(width, width / 4, 1);
+  return sprite;
+}
+
+export function item_mesh(type, group) {
+  const item = { type };
+  const olive = paint(0x4b5d34), black = paint(0x1c1e1c), white = paint(0xf2f2f2), red = paint(0xc81e1e);
+  if (item.type === 'Medkit') {
+    box(0.5, 0.32, 0.2, white, 0, 0, 0, group);
+    box(0.2, 0.05, 0.05, black, 0, 0.19, 0, group);
+    for (const z of [0.11, -0.11]) { box(0.2, 0.06, 0.01, red, 0, 0, z, group); box(0.06, 0.2, 0.01, red, 0, 0, z, group); }
+  } else if (item.type === 'Armour') {
+    box(0.42, 0.34, 0.16, olive, 0, -0.06, 0, group);
+    for (const x of [-0.14, 0.14]) box(0.1, 0.2, 0.14, olive, x, 0.2, 0, group);
+    for (const x of [-0.12, 0, 0.12]) box(0.1, 0.13, 0.05, black, x, -0.13, 0.1, group);
+  } else if (item.type === 'Bomb') make_grenade(group).scale.setScalar(1.3);
+  else if (item.type.endsWith('Kit')) {
+    box(0.48, 0.26, 0.28, olive, 0, 0, 0, group);
+    box(0.5, 0.05, 0.3, black, 0, 0.1, 0, group);
+    for (const x of [-0.12, 0, 0.12]) box(0.05, 0.14, 0.05, paint(0xd4a94a, 1, 0.3), x, 0.2, 0, group);
+  } else { const gun = make_gun(item.type, group); gun.rotation.y = Math.PI / 2; gun.scale.setScalar(1.4); }
+  const color = item.type.endsWith('Kit') ? 0xc04dff : { Medkit: 0x4dff6a, Armour: 0x4db8ff, Bomb: 0xff5a3d }[item.type] || 0xffd23d;
+  add(new THREE.TorusGeometry(0.45, 0.02, 6, 32), new THREE.MeshBasicMaterial({ color }), 0, -0.45, 0, group).rotation.x = Math.PI / 2;
+}
+export function make_armour(model, bones) {
+  const black = paint(0x141518, 0.3, 0.6), gear = [], skins = [], head = new THREE.Box3();
+  model.traverse(o => o.isSkinnedMesh && skins.push(o));
+  model.updateMatrixWorld(true);
+  for (const mesh of skins) {
+    mesh.skeleton.update();
+    const { position, normal, skinIndex, skinWeight } = mesh.geometry.attributes;
+    const names = Array.from({ length: position.count }, (_, i) => {
+      let best = 0;
+      for (let j = 1; j < 4; j++) if (skinWeight.getComponent(i, j) > skinWeight.getComponent(i, best)) best = j;
+      return mesh.skeleton.bones[skinIndex.getComponent(i, best)].name;
+    });
+    const raw = i => new THREE.Vector3().fromBufferAttribute(position, i);
+    const posed = i => mesh.localToWorld(mesh.applyBoneTransform(i, raw(i)));
+    names.forEach((name, i) => name === 'Head' && head.expandByPoint(posed(i)));
+    const index = mesh.geometry.index?.array || [...names.keys()], kept = [];
+    for (let t = 0; t < index.length; t += 3) {
+      const face = [index[t], index[t + 1], index[t + 2]];
+      if (face.every(i => /^(Abdomen|Torso|Chest|Shoulder|UpperArm)/.test(names[i]))) kept.push(...face);
+    }
+    if (!kept.length) continue;
+    // inflate along smoothed normals so hard edges do not split open
+    const unit = raw(kept[0]).distanceTo(raw(kept[1])) / posed(kept[0]).distanceTo(posed(kept[1])), smooth = new Map();
+    const key = i => raw(i).toArray().join();
+    for (let i = 0; i < position.count; i++) smooth.set(key(i), (smooth.get(key(i)) || new THREE.Vector3()).add(new THREE.Vector3().fromBufferAttribute(normal, i)));
+    const shell = mesh.geometry.clone();
+    for (let i = 0; i < position.count; i++) shell.attributes.position.setXYZ(i, ...raw(i).addScaledVector(smooth.get(key(i)).clone().normalize(), 0.018 * unit).toArray());
+    shell.setIndex(kept);
+    shell.clearGroups();
+    const coat = new THREE.SkinnedMesh(shell, black);
+    coat.position.copy(mesh.position); coat.quaternion.copy(mesh.quaternion); coat.scale.copy(mesh.scale);
+    mesh.parent.add(coat);
+    coat.bind(mesh.skeleton, mesh.bindMatrix);
+    coat.castShadow = true; coat.frustumCulled = false;
+    gear.push(coat);
+  }
+  const size = head.getSize(new THREE.Vector3()), radius = Math.min(0.2, Math.max(size.x, size.z) * 0.54);
+  const helmet = new THREE.Group();
+  head.getCenter(helmet.position).y = head.max.y - radius * 0.75;
+  add(new THREE.SphereGeometry(radius, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), black, 0, 0, 0, helmet);
+  add(new THREE.TorusGeometry(radius, 0.012, 8, 24), black, 0, 0, 0, helmet).rotation.x = Math.PI / 2;
+  model.add(helmet);
+  helmet.updateMatrixWorld(true);
+  bones.Head.attach(helmet);
+  return [...gear, helmet];
+}
