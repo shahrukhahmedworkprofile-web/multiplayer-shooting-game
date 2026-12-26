@@ -44,7 +44,7 @@ function start_match(room, options) {
   room.items = [];
   world.houses.forEach((h, i) => Array.from({ length: h.stories }, (_, n) => n).forEach(level => room.items.push({ id: room.items.length, type: types[(i * 5 + level) % types.length], x: h.x + (level % 3 - 1) * 2.5, y: level * world.floor_height, z: h.z - 2 })));
   [...types, 'Medkit', 'Medkit', 'Rifle', 'SMG', 'Armour', ...(room.level ? ['Pistol', 'SMG', 'Rifle', 'Shotgun', 'Pistol', 'SMG', 'Rifle', 'Pistol', 'SMG', 'Rifle', 'Shotgun', 'SMG', 'Rifle', 'Pistol'] : [])].forEach(type => room.items.push({ id: room.items.length, type, y: 0, ...free_spot(world) }));
-  room.players.forEach(p => Object.assign(p, free_spot(world), { down: 0, seq: 0, used: {}, reloading: null, health: 100, alive: true, kills: 0, y: 0, stance: 0, car: null, gun: null, owned: [], kits: [], armour: 0, bombs: 0, meds: 0, peak: 0, moved: Date.now(), fired: 0 }));
+  room.players.forEach(p => Object.assign(p, free_spot(world), { down: 0, seq: 0, used: {}, reloading: null, health: 100, alive: true, kills: 0, victims: [], y: 0, stance: 0, car: null, gun: null, owned: [], kits: [], armour: 0, bombs: 0, meds: 0, peak: 0, moved: Date.now(), fired: 0 }));
   room.grace = Date.now() + 15000;
   // park cars clear of walls, trees, items, players and each other
   room.cars = [];
@@ -65,7 +65,7 @@ function check_winner(room) {
   if (!room.playing || (room.players.length === 1 ? alive.length : alive.length > 1 && alive.some(p => !p.bot))) return;
   room.playing = false;
   const scores = room.players.map(p => `${p.name} ${p.kills || 0}`).join(', ');
-  broadcast(room, { type: 'over', scores, kills: Object.fromEntries(room.players.map(p => [p.id, p.kills || 0])), board: room.players.map(p => [p.name, p.kills || 0]).sort((a, b) => b[1] - a[1]), winner_id: alive[0]?.id, winner: alive.length === 1 ? alive[0].name : 'none, all players were eliminated' });
+  broadcast(room, { type: 'over', scores, victims: Object.fromEntries(room.players.map(p => [p.id, p.victims || []])), kills: Object.fromEntries(room.players.map(p => [p.id, p.kills || 0])), board: room.players.map(p => [p.name, p.kills || 0]).sort((a, b) => b[1] - a[1]), winner_id: alive[0]?.id, winner: alive.length === 1 ? alive[0].name : 'none, all players were eliminated' });
   room.players = room.players.filter(p => !p.bot);
   lobby(room);
 }
@@ -85,7 +85,7 @@ function hurt(room, victim, amount, attacker, cause = 'was caught by the circle'
   leave_car(room, victim);
   drop_loot(room, victim);
   broadcast(room, { type: 'feed', text: attacker ? `${attacker.name} eliminated ${victim.name}` : `${victim.name} ${cause}` });
-  if (attacker) attacker.kills++;
+  if (attacker) { attacker.kills++; attacker.victims?.push(victim.name); }
   send(victim, { type: 'killed', by: attacker?.name, by_id: attacker?.id });
 }
 
@@ -164,7 +164,7 @@ function pick(room, player, data) {
       if (!item || Math.hypot(item.x - player.x, item.z - player.z) > 2.5 || Math.abs(item.y - player.y) > 1.5) return;
       let dropped = null;
       if (item.type === 'Medkit') {
-        if (player.meds >= 2) return;
+        if (player.meds >= 6) return;
         player.meds++;
       } else if (item.type === 'Armour') {
         if (player.armour >= 50) return;

@@ -1,1 +1,3 @@
 Character models: Quaternius (https://quaternius.com), Ultimate Modular Men and Women packs, CC0 / CC-BY.
+Car engine sound: freesound_community, via Pixabay (car-engine-start-outside-72279).
+Reload sounds: freesound_community, via Pixabay (1911-reload-6248, machine-gun-reload-81593).

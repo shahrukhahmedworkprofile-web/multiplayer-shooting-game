@@ -1,0 +1,40 @@
+/* Loaded only for mobile players. */
+body.mobile { overscroll-behavior: none; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+
+#touch { display: none; }
+#touch.playing { display: block; }
+#look { position: fixed; inset: 0; z-index: 1; touch-action: none; }
+#stick { position: fixed; z-index: 3; left: 24px; bottom: 24px; width: 124px; height: 124px; border-radius: 50%; background: #0006; border: 2px solid #fff6; touch-action: none; }
+#stick i { position: absolute; left: 37px; top: 37px; width: 46px; height: 46px; border-radius: 50%; background: #fffc; }
+#touch button { position: fixed; z-index: 3; width: 58px; height: 58px; margin: 0; padding: 0; border-radius: 50%; background: #0008; color: #fff; border: 2px solid #fff6; font: 700 12px system-ui; touch-action: none; }
+#touch button.active { background: #ffc53dcc; color: #000; }
+#touch #t_fire { right: 24px; bottom: 58px; width: 84px; height: 84px; background: #d9262ecc; font-size: 16px; }
+#touch #t_jump { right: 118px; bottom: 24px; }
+#touch #t_crouch { right: 120px; bottom: 92px; }
+#touch #t_crawl { right: 92px; bottom: 156px; }
+#touch #t_reload { right: 26px; bottom: 154px; }
+#touch #t_zoom { right: 160px; bottom: 156px; }
+#touch #t_map { right: 190px; top: 8px; width: 44px; height: 44px; }
+#touch #t_action { left: 50%; top: 58%; transform: translateX(-50%); width: auto; padding: 0 22px; border-radius: 12px; background: #ffc53d; color: #000; font-size: 16px; }
+#touch #t_action[hidden] { display: none; }
+#rotate { display: none; }
+@media (orientation: portrait) {
+  #touch.playing #rotate { display: flex; position: fixed; inset: 0; z-index: 20; align-items: center; justify-content: center; background: #0b1322; color: #fff; font: 700 20px system-ui; }
+}
+
+/* Make room for the thumbs. */
+body.mobile #prompt { visibility: hidden; }
+body.mobile #hud { z-index: 2; left: 50% !important; right: auto; bottom: 6px !important; width: 270px; padding: 6px; transform: translateX(-50%) scale(0.85); transform-origin: bottom center; pointer-events: auto; }
+body.mobile #weapons .slot { pointer-events: auto; }
+body.mobile #meds { z-index: 3; right: auto !important; left: 170px; bottom: 14px !important; }
+body.mobile .med { width: 52px; height: 52px; }
+body.mobile .med i { font-size: 20px; }
+body.mobile .med small { display: none; }
+body.mobile #kits { display: none !important; }
+body.mobile #map:not(.full) { width: 110px; height: 110px; top: 8px; right: 8px; }
+body.mobile #zone { top: 122px !important; right: 8px !important; font-size: 12px; }
+body.mobile #score { top: 6px !important; font-size: 13px !important; }
+body.mobile #danger_text { left: 8px; top: 40px; bottom: auto; font-size: 12px; }
+body.mobile #preview, body.mobile #cup, body.mobile .tag { display: none; }
+body.mobile #menu { max-height: 96%; padding: 14px; }
+body.mobile #menu h1 { font-size: 30px; margin: 0; }

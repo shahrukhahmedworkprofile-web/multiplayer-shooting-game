@@ -338,7 +338,7 @@ function add_car({ id, x, z, angle }) {
 const car_data = skip => cars.map((c, i) => ({ id: i, x: c.position.x, z: c.position.z, angle: c.rotation.y })).filter(c => c.id !== skip);
 function drive(dt) {
   const car = cars[me.car], others = car_data(me.car);
-  me.drive_speed += ((!!keys.w - !!keys.s) * 22 - me.drive_speed) * Math.min(1, dt * 1.2);
+  me.drive_speed += ((performance.now() < car_ready ? 0 : !!keys.w - !!keys.s) * 22 - me.drive_speed) * Math.min(1, dt * 1.2);
   const turn = (!!keys.a - !!keys.d) * dt * 1.8 * Math.max(-1, Math.min(1, me.drive_speed / 8));
   const now = { x: me.x, z: me.z, angle: car.rotation.y }, angle = now.angle + turn;
   const next = { x: me.x + Math.sin(angle) * me.drive_speed * dt, z: me.z + Math.cos(angle) * me.drive_speed * dt, angle };
@@ -353,46 +353,47 @@ function drive(dt) {
   Object.assign(me, { y: 0, vy: 0, peak: 0 });
   car.position.set(me.x, 0, me.z);
 }
-// engine: two tones and a low rumble through a filter, pulsing like cylinders firing
-function make_engine() {
-  const gain = audio.createGain(), pulse = audio.createGain(), filter = audio.createBiquadFilter(), lfo = audio.createOscillator(), depth = audio.createGain();
-  const tones = [['sawtooth', 1, 0.3], ['square', 0.5, 0.25], ['triangle', 2.01, 0.15]].map(([type, ratio, level]) => {
-    const tone = audio.createOscillator(), mix = audio.createGain();
-    tone.type = type;
-    mix.gain.value = level;
-    tone.connect(mix).connect(filter);
-    tone.start();
-    return { tone, ratio };
-  });
-  filter.type = 'lowpass';
-  filter.Q.value = 1.2;
-  pulse.gain.value = 0.75;
-  depth.gain.value = 0.25;
-  lfo.connect(depth).connect(pulse.gain);
-  lfo.start();
-  gain.gain.value = 0;
-  filter.connect(pulse).connect(gain).connect(audio.destination);
-  return { gain, filter, lfo, tones, spots: new Map(), rev: 0 };
-}
-function engine_sound(dt) {
-  if (!audio) return;
-  engine ||= make_engine();
-  let near = 35, speed = 0;
-  const drivers = me?.alive ? snapshot.filter(p => p.alive && p.car != null && p.id !== me.id) : [];
-  if (me?.alive && me.car != null) { near = 0; speed = Math.abs(me.drive_speed); }
-  else for (const p of drivers) {
-    const distance = Math.hypot(p.x - me.x, p.z - me.z), last = engine.spots.get(p.id);
-    if (distance < near) { near = distance; speed = last ? Math.min(22, Math.hypot(p.x - last.x, p.z - last.z) * 20) : 0; }
+// engine recording: the first 2 seconds are the start-up, the rest loops while the car moves
+let car_sound = null, car_loading = false;
+const engines = new Map();
+// the first time a player gets into a car it has to start up; my car can't move for 1.7 seconds
+const started_cars = new Set(), ignition = new Map();
+let car_ready = 0;
+function start_cars(now) {
+  for (const p of me ? snapshot.filter(p => p.alive && p.car != null) : []) {
+    const key = `${p.id}:${p.car}`;
+    if (started_cars.has(key)) continue;
+    started_cars.add(key);
+    ignition.set(p.id, now + 2000);
+    if (p.id === me.id) car_ready = now + 1700;
   }
-  snapshot.forEach(p => p.car != null && engine.spots.set(p.id, p));
-  engine.rev += (speed - engine.rev) * Math.min(1, dt * 3);
-  // three gears: the pitch climbs, drops at each change and climbs again
-  const gear = Math.min(2, Math.floor(engine.rev / 8)), pitch = 42 + (engine.rev - gear * 8) * 4.5 + gear * 9;
-  const now = audio.currentTime, level = muted ? 0 : 0.16 * (1 - near / 35) * Number($('#volume').val());
-  engine.gain.gain.setTargetAtTime(level, now, 0.12);
-  engine.tones.forEach(({ tone, ratio }) => tone.frequency.setTargetAtTime(pitch * ratio, now, 0.06));
-  engine.filter.frequency.setTargetAtTime(220 + pitch * 3.5, now, 0.08);
-  engine.lfo.frequency.setTargetAtTime(pitch / 2, now, 0.08);
+}
+function engine_sound() {
+  start_cars(performance.now());
+  if (!audio) return;
+  if (!car_loading) { car_loading = true; fetch('/assets/car.mp3').then(r => r.arrayBuffer()).then(b => audio.decodeAudioData(b)).then(b => { car_sound = b; }); }
+  const now = performance.now(), active = new Set();
+  for (const p of me?.alive && car_sound ? snapshot.filter(p => p.alive && p.car != null) : []) {
+    const mine = p.id === me.id, distance = mine ? 0 : Math.hypot(p.x - me.x, p.z - me.z);
+    if (distance > 35) continue;
+    let e = engines.get(p.id);
+    if (!e) engines.set(p.id, e = { x: p.x, z: p.z, moved: 0, source: null });
+    if (mine ? Math.abs(me.drive_speed || 0) > 0.5 : Math.hypot(p.x - e.x, p.z - e.z) > 0.02) e.moved = now;
+    e.x = p.x; e.z = p.z;
+    const starting = now < ignition.get(p.id);
+    if (!starting && now - e.moved > 250) continue;
+    active.add(p.id);
+    if (!e.source) {
+      e.gain = audio.createGain();
+      e.gain.gain.value = 0;
+      e.source = audio.createBufferSource();
+      Object.assign(e.source, { buffer: car_sound, loop: true, loopStart: 2, loopEnd: car_sound.duration });
+      e.source.connect(e.gain).connect(audio.destination);
+      e.source.start(0, starting ? 0 : 2);
+    }
+    e.gain.gain.setTargetAtTime(muted ? 0 : 0.7 * (1 - distance / 35) * Number($('#volume').val()), audio.currentTime, 0.05);
+  }
+  engines.forEach((e, id) => { if (!active.has(id) && e.source) { e.source.stop(); e.source = null; } });
 }
 function show_drop({ x, z }) {
   const crate = add(new THREE.BoxGeometry(1.4, 1.4, 1.4), paint(0xd99a1e), x, 60, z);
@@ -473,6 +474,11 @@ function on_message({ data }) {
     drop = null;
     me = { id: message.id, x: message.x, y: 0, z: message.z, vy: 0, stance: 0, yaw: Math.atan2(-message.x, -message.z), pitch: 0, health: 100, gun: null, owned: [], armour: 0, bombs: 0, meds: 0, kits: [], stamina: 100, alive: true, kills: 0, car: null, drive_speed: 0, seq: 0, down: false };
     snapshot = [];
+    blips.clear();
+    started_cars.clear();
+    ignition.clear();
+    seen_at.clear();
+    document.body.classList.remove('over');
     watch_id = null;
     result_text = '';
     reload_gun = null;
@@ -488,6 +494,7 @@ function on_message({ data }) {
     car_drivers = message.cars.map(c => c.driver);
     message.cars.forEach(c => { if (c.driver !== me.id) { cars[c.id].position.set(c.x, 0, c.z); cars[c.id].rotation.y = c.angle; } });
     radius = message.radius;
+    snapshot.forEach(p => { const old = seen_at.get(p.id); if (old && Math.hypot(p.x - old.x, p.z - old.z) > 0.03) blip(p); seen_at.set(p.id, { x: p.x, z: p.z }); });
     $('#zone').text(message.zone);
     const mine = snapshot.find(p => p.id === me.id);
     if (mine) Object.assign(me, { health: mine.health, alive: mine.alive, kills: mine.kills, owned: mine.owned, kits: mine.kits, armour: mine.armour, bombs: mine.bombs, meds: mine.meds, gun: me.owned.includes(me.gun) ? me.gun : mine.gun, car: mine.car });
@@ -512,6 +519,7 @@ function on_message({ data }) {
     items.delete(message.item_id);
   }
   if (message.type === 'shot' && me && message.id !== me.id) {
+    blip(snapshot.find(p => p.id === message.id));
     const shooter = snapshot.find(p => p.id === message.id);
     if (!shooter) return;
     if (soldiers.has(shooter.id)) soldiers.get(shooter.id).fired = performance.now();
@@ -540,18 +548,21 @@ function on_message({ data }) {
     $('#banner').prop('hidden', false).text(message.by ? `You were killed by ${message.by}. Watching live players only.` : 'You were eliminated. Watching live players only.');
   }
   if (message.type === 'over') {
-    const my_kills = message.kills[me?.id] ?? 0;
+    const my_id = me?.id, my_kills = message.kills[my_id] ?? 0;
     me = null;
     $('#aim,#banner,#scope').prop('hidden', true);
     $('#hud,#kits').hide();
-    result_text = `🏆 Winner: ${message.winner || 'Nobody'}`;
+    const won = message.winner_id === my_id, mine = message.victims[my_id] || [];
+    const sole = message.board.some(([name]) => name === message.winner);
+    result_text = 'Match over';
     $('#start_button').text('Play again');
     show_menu(result_text);
     $('#drawer').show();
-    const table = $('<div id="board">').appendTo($('#roster').empty().append($('<p>').text(`Your kills: ${my_kills}`)));
-    message.board.slice(0, 3).forEach(([name, n], i) => $('<div>').append($('<span>').text(`${['🥇', '🥈', '🥉'][i]} ${name}`), $('<b>').text(n)).appendTo(table));
-    const log = $('<details>').append('<summary>Who eliminated whom</summary>').appendTo('#roster');
-    deaths.forEach(t => $('<div>').text(t).appendTo(log));
+    $('#roster').empty();
+    document.body.classList.add('over');
+    $('#winner').toggleClass('me', won).text(won ? '🍗 Winner Winner Chicken Dinner!' : sole ? `🍗 The Chicken Dinner winner is ${message.winner}` : 'No winner this time');
+    $('#mykills').empty().append($('<h3>').text(`Your total kills: ${my_kills}`), $('<p>').text('Your kill list'), $('<ol>').append(mine.map(name => $('<li>').text(name))));
+    if (!mine.length) $('#mykills').append($('<p>').text('No kills this match'));
     $('#kits,#meds,#score,#zone,#danger_text,#map').hide();
     $('#feed').empty();
   }
@@ -562,7 +573,25 @@ function reload(now) {
   reload_gun = me.gun;
   send({ type: 'reload', gun: me.gun });
   reload_until = now + stat(me.gun).reload;
-  play_sound(0.25, 900);
+  reload_sound(stat(me.gun).reload / 1000);
+}
+const reload_clips = {};
+let reload_source = null;
+function reload_sound(seconds) {
+  const name = seconds <= 1.1 ? 'short' : 'long';
+  reload_clips[name] ||= fetch(`/assets/reload-${name}.mp3`).then(r => r.arrayBuffer()).then(b => audio.decodeAudioData(b));
+  const gun = reload_gun;
+  reload_clips[name].then(buffer => {
+    if (muted || reload_gun !== gun) return;
+    const volume = audio.createGain();
+    volume.gain.value = 0.8 * Number($('#volume').val());
+    reload_source = audio.createBufferSource();
+    reload_source.buffer = buffer;
+    reload_source.playbackRate.value = Math.min(1.6, Math.max(0.8, buffer.duration / seconds));
+    reload_source.connect(volume).connect(audio.destination);
+    reload_source.start();
+    reload_source.stop(audio.currentTime + seconds);
+  });
 }
 function shoot(now) {
   if (!me.gun || me.car !== null || me.down) return;
@@ -629,6 +658,7 @@ function move(dt, now) {
   if (jump_at && now >= jump_at) { if (me.y <= floor + 0.1) me.vy = 6.8; jump_at = 0; }
   if (reload_gun && (now >= reload_until || reload_gun !== me.gun)) {
     if (reload_gun === me.gun) ammo[me.gun] = stat(me.gun).mag;
+    else reload_source?.stop();
     reload_gun = null;
   }
   bloom = Math.max(0, bloom - dt * 0.08);
@@ -661,7 +691,7 @@ function draw_map() {
   ctx.arc(85, 85, radius * scale, 0, 7);
   ctx.stroke();
   if (drop) { ctx.fillStyle = '#ffc53d'; ctx.fillRect(81 - drop.x * scale, 81 - drop.z * scale, 8, 8); }
-  snapshot.filter(p => p.alive && me && (p.id === me.id || !world.hidden(p.x, p.z))).sort(a => a.id === me.id ? 1 : -1).forEach(p => {
+  snapshot.filter(p => p.alive && me && (p.id === me.id || (blips.get(p.id) > performance.now() && in_their_range(p)))).sort(a => a.id === me.id ? 1 : -1).forEach(p => {
     ctx.fillStyle = me && p.id === me.id ? '#4da3ff' : '#ff4d4d';
     ctx.beginPath();
     ctx.arc(85 - p.x * scale, 85 - p.z * scale, 3.5, 0, 7);
@@ -682,7 +712,7 @@ function render(now) {
     $('#stats').text('');
     $('.kit').each((i, el) => $(el).text(me.kits[i] ? `${me.kits[i]} kit` : 'Empty kit'));
     $('#score').text(`Alive ${snapshot.filter(p => p.alive).length}/${snapshot.length}  |  Your kills ${me.kills}`);
-    $('.med').each((i, el) => $(el).text(i < me.meds ? 'Medkit (Q)' : 'Empty'));
+    $('.med b').text(me.meds);
     if (me.gun) $('#stats').append(`${reload_gun ? 'Reloading...' : `Ammo ${ammo[me.gun] ?? stat(me.gun).mag}${me.kits?.includes(me.gun) ? ' (kit)' : ''}`}`);
     $('#aim').css('font-size', `${26 + bloom * 500}px`);
     soldiers.forEach((other, id) => {
@@ -740,7 +770,7 @@ function render(now) {
   });
   const hint = prompt_text();
   $('#prompt').text(hint).toggle(!!hint);
-  engine_sound(dt);
+  engine_sound();
   const loading = !!(me?.alive && reload_gun);
   $('#reload').toggle(loading);
   if (loading) $('#reload_arc').css('stroke-dashoffset', Math.max(0, (reload_until - now) / stat(reload_gun).reload) * 100);
@@ -769,7 +799,7 @@ const shots = portraits();
 cast.forEach(([, name], i) => $('<option>').val(i).text(name).appendTo('#avatars'));
 $('#preview').attr('src', shots[0]);
 $('#avatars').on('change', function () { avatar = Number(this.value); $('#preview').attr('src', shots[avatar]); send({ type: 'avatar', avatar }); });
-$('#tab').on('click', () => $('#drawer').toggleClass('open'));
+$('#tab').on('click', () => { const open = $('#drawer').toggleClass('open').hasClass('open'); $('#tab').text(`${open ? '▶' : '◀'} How to play`); });
 $('#message').text('Create a group or enter a code');
 $('#copy_button').hide().on('click', () => navigator.clipboard ? navigator.clipboard.writeText(location.href) : prompt('Copy this link', location.href));
 function join(code, create) {
@@ -830,3 +860,20 @@ addEventListener('mousemove', e => {
 });
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; renderer.setSize(innerWidth, innerHeight); });
 renderer.setAnimationLoop(render);
+
+// an enemy shows on the map only while their current gun can reach me, for 0.8s after they move or shoot
+const blips = new Map(), seen_at = new Map();
+function in_their_range(p) {
+  if (!me || !guns[p.gun]) return false;
+  const range = p.kits?.includes(p.gun) && kits[p.gun].range || guns[p.gun].range;
+  return Math.hypot(p.x - me.x, p.z - me.z) <= range;
+}
+function blip(p) { if (p && p.id !== me?.id && in_their_range(p)) blips.set(p.id, performance.now() + 800); }
+
+function place_results() {
+  if (!document.body.classList.contains('over')) return;
+  const form = $('#menu')[0].getBoundingClientRect();
+  $('#winner').css({ left: form.left + form.width / 2, top: Math.max(6, form.top - $('#winner').outerHeight() - 10) });
+  $('#mykills').css({ left: Math.max(6, form.left - $('#mykills').outerWidth() - 12), top: form.top, width: Math.max(110, Math.min(230, form.left - 20)) });
+}
+setInterval(place_results, 100);

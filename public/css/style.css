@@ -33,3 +33,15 @@ select{font:inherit;padding:8px;margin:4px;border-radius:8px;background:#2a3b58;
 #prompt{display:none;position:fixed;left:50%;bottom:30%;transform:translateX(-50%);background:#000b;padding:8px 16px;border-radius:6px}
 #reload{display:none;position:fixed;left:50%;top:50%;width:64px;height:64px;margin:-32px;transform:rotate(-90deg);fill:none;stroke:#0008;stroke-width:4;pointer-events:none}#reload_arc{stroke:#ffc53d;stroke-dasharray:100}
 #pick_player,#options label{display:flex;flex-direction:column;gap:4px;font-weight:700}#pick_player select,#options select{width:100%;margin:0;padding:14px 16px;font-size:19px;border-radius:10px;cursor:pointer}#options:not([hidden]){display:flex;gap:12px;margin:12px 0}#options label{flex:1}
+
+.med{position:relative;width:70px;height:70px}.med i{display:block;font-style:normal;font-size:30px;color:#ff5b5b}.med b{position:absolute;right:8px;bottom:4px;font-size:20px}.med small{position:absolute;left:8px;bottom:6px}
+#winner,#mykills{display:none;position:fixed;background:#0b1322f0;color:#fff;border:2px solid #ffc53d;border-radius:14px;z-index:4;text-align:center}
+body.over #winner{display:block;left:50%;top:16px;transform:translateX(-50%);padding:14px 28px;font:800 26px system-ui;white-space:nowrap}
+#winner.me{background:#ffc53d;color:#2a1600}
+body.over #mykills{display:block;right:52px;top:110px;width:230px;max-height:70vh;overflow:auto;padding:12px}
+#mykills ol{text-align:left;margin:0;line-height:1.8}
+body.over #menu{top:56%;max-height:78%}
+
+#meds{bottom:76px!important}#kits{bottom:16px}
+body.over #menu{left:50%!important;top:55%!important;transform:translate(-50%,-50%)!important;max-height:80%!important}
+body.over #mykills{right:auto;box-sizing:border-box}
