@@ -5,6 +5,7 @@
   document.exitPointerLock = () => {};
   Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => document.body });
   document.body.classList.add('mobile');
+  window.base_fov = 84; // wider view, so players look smaller on a phone
 
   const key = (code, down) => dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code }));
   const tap = code => { key(code, true); key(code, false); };
@@ -16,7 +17,7 @@
   root.innerHTML = `<div id="look"></div><div id="stick"><i></i></div>
     <button id="t_fire">FIRE</button><button id="t_zoom">Zoom</button><button id="t_jump">Jump</button>
     <button id="t_crouch">Crouch</button><button id="t_crawl">Crawl</button><button id="t_reload">Reload</button>
-    <button id="t_map">Map</button><button id="t_action" hidden></button>
+    <button id="t_map">Map</button><button id="t_sprint">Run</button><button id="t_full">⛶</button><button id="t_action" hidden></button>
     <div id="rotate">Turn your phone sideways</div>`;
   document.body.append(root);
   const $id = id => document.getElementById(id);
@@ -32,17 +33,17 @@
       start(e);
     });
     element.addEventListener('pointermove', e => { if (e.pointerId === finger) move(e); });
-    for (const type of ['pointerup', 'pointercancel']) element.addEventListener(type, e => {
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) element.addEventListener(type, e => {
       if (e.pointerId !== finger) return;
       finger = null;
       end(e);
     });
   };
 
-  // Joystick: W A S D, and sprint when pushed fully forward.
+  // Joystick: W A S D.
   const stick = $id('stick'), knob = stick.firstElementChild, held = new Set();
   const press = wanted => {
-    for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft']) {
+    for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD']) {
       if (wanted.has(code) === held.has(code)) continue;
       key(code, wanted.has(code));
       wanted.has(code) ? held.add(code) : held.delete(code);
@@ -59,7 +60,6 @@
     if (y > 0.3) wanted.add('KeyS');
     if (x < -0.3) wanted.add('KeyA');
     if (x > 0.3) wanted.add('KeyD');
-    if (y < -0.92) wanted.add('ShiftLeft');
     press(wanted);
   };
   const release = () => { knob.style.transform = ''; press(new Set()); };
@@ -87,7 +87,31 @@
   on_press('t_crawl', () => tap('KeyZ'));
   on_press('t_reload', () => tap('KeyR'));
   on_press('t_map', () => tap('KeyN'));
-  let action_code = null;
+  // Run: one tap holds sprint. An empty stamina bar switches it off until stamina recovers.
+  const sprint = $id('t_sprint');
+  let sprinting = false;
+  const set_sprint = on => {
+    if (on === sprinting) return;
+    sprinting = on;
+    key('ShiftLeft', on);
+    sprint.classList.toggle('active', on);
+  };
+  on_press('t_sprint', () => set_sprint(!sprinting && !sprint.disabled));
+  const check_stamina = () => {
+    const stamina = parseFloat(document.querySelector('#stamina div').style.width || '100');
+    if (stamina <= 0) { set_sprint(false); sprint.disabled = true; } else if (stamina > 25) sprint.disabled = false;
+  };
+  addEventListener('blur', () => set_sprint(false));
+
+  // Full screen locked to landscape, where the browser supports it.
+  $id('t_full').hidden = !document.documentElement.requestFullscreen;
+  $id('t_full').addEventListener('click', async () => {
+    if (document.fullscreenElement) return document.exitFullscreen();
+    await document.documentElement.requestFullscreen();
+    await screen.orientation.lock?.('landscape').catch(() => {});
+  });
+
+  let action_code = null, awake = false;
   on_press('t_action', () => action_code && tap(action_code));
 
   // Tap a weapon slot to switch guns, or the grenade slot to throw.
@@ -103,7 +127,11 @@
   setInterval(() => {
     const playing = !$id('menu').getClientRects().length;
     root.classList.toggle('playing', playing);
-    if (!playing) { release(); zoomed = false; $id('t_zoom').classList.remove('active'); }
+    check_stamina();
+    // keep the screen on during a match
+    if (playing && !awake) navigator.wakeLock?.request('screen').catch(() => {});
+    awake = playing;
+    if (!playing) { release(); set_sprint(false); zoomed = false; $id('t_zoom').classList.remove('active'); }
     const prompt = $id('prompt'), text = prompt.getClientRects().length ? prompt.textContent : '';
     const found = actions.find(([start]) => text.includes(start));
     action_code = found?.[1] ?? null;

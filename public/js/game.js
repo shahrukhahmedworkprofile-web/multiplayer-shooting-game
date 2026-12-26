@@ -755,7 +755,7 @@ function render(now) {
     if (scoped) own.hand.visible = false;
   }
   $('#scope').prop('hidden', !scoped);
-  camera.fov = zooming && me?.alive ? guns[me.gun]?.fov || 50 : 70;
+  camera.fov = zooming && me?.alive ? guns[me.gun]?.fov || 50 : window.base_fov || 70;
   camera.updateProjectionMatrix();
   // keep the shadow area around the player, in whole steps so shadow edges don't shimmer
   sun.target.position.set(Math.round((view?.x || 0) / 4) * 4, 0, Math.round((view?.z || 0) / 4) * 4);

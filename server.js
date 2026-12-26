@@ -150,7 +150,7 @@ function clear(room, a, b) {
   const { world } = room, eye = [1.5, 1, 0.35][a.stance || 0];
   const cars = room.cars.filter(c => c.id !== a.car && c.id !== b.car && !world.in_car(c, a.x, a.z));
   return [[0.9, 1.6], [0.6, 1.1], [0.3]][b.stance || 0].some(h => {
-    const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.3);
+    const n = Math.ceil(Math.hypot(b.x - a.x, b.y + h - a.y - eye, b.z - a.z) / 0.15);
     for (let i = 1; i < n; i++) {
       const x = a.x + (b.x - a.x) * i / n, y = a.y + eye + (b.y + h - a.y - eye) * i / n, z = a.z + (b.z - a.z) * i / n;
       if (world.hit(x, y, z, 0, 0.01) || world.car_at(cars, x, y, z, 0, 1.15)) return false;
