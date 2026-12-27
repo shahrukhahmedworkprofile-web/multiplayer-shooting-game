@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import { draw } from './graphics.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { scene, paint, add, box, paint_canvas } from './helpers.js';
 import { guns, kits, heights } from './config.js';
-import { make_gun, make_grenade, text_sprite, item_mesh, make_armour } from './models.js';
+import { make_gun, make_grenade, text_sprite, item_mesh, make_armour, vest_colors } from './models.js';
+import { dress } from './outfits.js';
 import { v, point, reach } from './ik.js';
 import { build } from './maps/build.js';
 let world = window.make_world('town');
@@ -17,12 +19,12 @@ function make_body(index) {
     if (o.isBone) bones[o.name] = o;
     if (!o.isMesh) return;
     o.castShadow = true; o.frustumCulled = false;
-    if (index === 1 && /Worker_(Vest|Yellow)/.test(o.material.name)) { o.material = o.material.clone(); o.material.color.set(o.material.name === 'Worker_Vest' ? 0xf4f4f4 : 0xd92b2b); }
   });
   body.updateMatrixWorld(true);
   const bounds = new THREE.Box3().setFromObject(body);
   body.scale.multiplyScalar(1.85 / (bounds.max.y - bounds.min.y));
   body.updateMatrixWorld(true);
+  dress(index, body, bones);
   return { body, bones };
 }
 let deaths = [];
@@ -30,7 +32,7 @@ const stat = type => me?.kits?.includes(type) ? { ...guns[type], ...kits[type] }
 const tints = [['Ranger', 0xffffff], ['Desert', 0xe0b878], ['Arctic', 0xa9c8ff], ['Crimson', 0xff8a7a]];
 let avatar = 0, socket, me = null, snapshot = [], radius = 100, watch_id = null, mouse_down = false, zooming = false, muted = false, audio, last_shot = 0, last_send = 0, last_time = 0;
 const keys = {}, soldiers = new Map(), items = new Map();
-let car_drivers = [], cars = [], drop = null, engine = null, effects = [], result_text = '', reload_until = 0, reload_gun = null, jump_at = 0, bloom = 0;
+let charge = 0, marker = null, car_drivers = [], cars = [], drop = null, engine = null, effects = [], result_text = '', reload_until = 0, reload_gun = null, jump_at = 0, bloom = 0;
 const ammo = {};
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -81,7 +83,7 @@ function make_soldier(data) {
     bones[`LowerLeg${k}`].attach(ankle);
     bones[`Ankle${k}`] = ankle;
   }
-  const { gear, covered } = make_armour(model, bones);
+  const { gear, covered, shade } = make_armour(model, bones);
   const mixer = new THREE.AnimationMixer(body), actions = {};
   for (const c of assets[index].animations) actions[c.name.split('|').pop()] = mixer.clipAction(c);
   actions.Death.setLoop(THREE.LoopOnce); actions.Death.clampWhenFinished = true;
@@ -93,7 +95,7 @@ function make_soldier(data) {
   group.add(model, hand, label);
   group.position.set(data.x, data.y, data.z);
   scene.add(group);
-  return { mixer, actions, group, model, bones, gear, covered, saved: [], hand, label, canvas, phase: 0, land: 0, air: false, last: group.position.clone() };
+  return { mixer, actions, group, model, bones, gear, covered, shade, saved: [], hand, label, canvas, phase: 0, land: 0, air: false, last: group.position.clone() };
 }
 function pose(s, data, dt) {
   const stance = data.stance || 0, gun = data.gun;
@@ -117,19 +119,20 @@ function pose(s, data, dt) {
   if (driving) return sit(s, keep, dir, spot);
   const air = data.y - world.ground(data.x, data.y, data.z) > 0.25;
   if (stance === 1 || (air && !stance)) {
+    const kneel = !air;
     const ankles = ['L', 'R'].map(k => b[`Ankle${k}`].getWorldPosition(v()));
-    s.model.position.y = air ? 0 : -0.45;
+    s.model.position.y = kneel ? -0.42 : 0;
     s.group.updateMatrixWorld(true);
     ['L', 'R'].forEach((k, i) => {
       const leg = [b[`UpperLeg${k}`], b[`LowerLeg${k}`], b[`Ankle${k}`]], foot = b[`Foot${k}`];
       keep(leg[0], leg[1], foot);
       const goal = ankles[i];
-      if (air) goal.add(dir(0, i ? 0.25 : 0.5, i ? -0.2 : 0.2));
-      reach(...leg, goal, dir(0, 0, 1));
+      goal.add(kneel ? dir(0, i ? 0.05 : 0, i ? -0.45 : 0.22) : dir(0, i ? 0.08 : 0.18, i ? -0.08 : 0.08));
+      reach(...leg, goal, dir(0, kneel && i ? -1 : 0, 1));
       foot.position.copy(foot.parent.worldToLocal(leg[2].getWorldPosition(v())));
     });
     keep(b.Abdomen);
-    point(b.Abdomen, b.Torso, dir(0, 1, air ? 0.2 : 0.35));
+    point(b.Abdomen, b.Torso, dir(0, 1, kneel ? 0.15 : 0.05));
   }
   if (stance === 2) {
     keep(b.Chest, b.Neck);
@@ -203,6 +206,7 @@ function update_soldier(data, dt) {
     s.group.rotation.y = cars[data.car].rotation.y;
     cars[data.car].position.set(p.x, 0, p.z);
   }
+  s.shade.color.setHex(vest_colors[data.vest || 0]);
   s.gear.forEach(g => g.visible = data.armour > 0);
   s.covered.forEach(g => g.visible = !(data.armour > 0));
   if (s.gun !== data.gun) {
@@ -341,14 +345,14 @@ function drive(dt) {
   me.drive_speed += ((performance.now() < car_ready ? 0 : !!keys.w - !!keys.s) * 22 - me.drive_speed) * Math.min(1, dt * 1.2);
   const turn = (!!keys.a - !!keys.d) * dt * 1.8 * Math.max(-1, Math.min(1, me.drive_speed / 8));
   const now = { x: me.x, z: me.z, angle: car.rotation.y }, angle = now.angle + turn;
-  const next = { x: me.x + Math.sin(angle) * me.drive_speed * dt, z: me.z + Math.cos(angle) * me.drive_speed * dt, angle };
   const gap = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
-  const stopped = (world.car_walls(next) && !world.car_walls(now)) || others.some(o => world.car_touches(next, o) && !(world.car_touches(now, o) && gap(next, o) > gap(now, o)));
-  if (stopped) me.drive_speed = 0;
+  const blocked = next => (world.car_walls(next) && !world.car_walls(now)) || others.some(o => world.car_touches(next, o) && !(world.car_touches(now, o) && gap(next, o) > gap(now, o)));
+  const next = [angle, now.angle].map(a => ({ x: me.x + Math.sin(a) * me.drive_speed * dt, z: me.z + Math.cos(a) * me.drive_speed * dt, angle: a })).find(n => !blocked(n));
+  if (!next) me.drive_speed = 0;
   else {
     me.x = next.x; me.z = next.z;
-    car.rotation.y = angle;
-    me.yaw += turn;
+    car.rotation.y = next.angle;
+    me.yaw += next.angle - now.angle;
   }
   Object.assign(me, { y: 0, vy: 0, peak: 0 });
   car.position.set(me.x, 0, me.z);
@@ -405,20 +409,57 @@ function show_drop({ x, z }) {
 }
 function explode(message) {
   const grenade = make_grenade(scene), { from } = message;
-  const blast = add(new THREE.BoxGeometry(1.6, 1.6, 1.6), new THREE.MeshBasicMaterial({ color: 0xff8a1e, transparent: true, depthWrite: false }), message.x, message.y, message.z);
+  const blast = add(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshBasicMaterial({ color: 0xff8a1e, transparent: true, depthWrite: false }), message.x, message.y, message.z);
   blast.visible = blast.castShadow = false;
+  const { path } = world.throw_to(from.x, from.y, from.z, message.angle, message.pitch, message.power);
   let banged = false;
   effects.push({ time: 0, meshes: [grenade, blast], step: t => {
-    const k = Math.min(1, t / 1.5);
-    grenade.position.set(from.x + (message.x - from.x) * k, from.y + (message.y - from.y) * k + Math.sin(k * Math.PI) * 3, from.z + (message.z - from.z) * k);
-    grenade.rotation.x = k * 9;
-    if (t < 1.5) return false;
+    grenade.position.copy(path[Math.min(path.length - 1, Math.floor(t * Math.max(1, (path.length - 1) * 0.05 / 2) / 0.05))]); // long lobs are sped up to land by the 2 s fuse
+    grenade.rotation.x = Math.min(t, 2) * 9;
+    if (t < 2) return false;
     if (!banged) play_sound(0.9, 70);
     banged = blast.visible = true;
     grenade.visible = false;
-    blast.scale.setScalar(1 + (t - 1.5) * 40);
-    blast.material.opacity = Math.max(0, 0.8 - (t - 1.5) * 1.3);
-    return t > 2.1;
+    blast.scale.setScalar(Math.min(8, 1 + (t - 2) * 28));
+    blast.material.opacity = Math.max(0, 0.45 - (t - 2) * 1.5);
+    return t > 2.6;
+  } });
+  billow(message);
+}
+
+const puff = new THREE.CanvasTexture(paint_puff());
+function paint_puff() {
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+  canvas.width = canvas.height = 64;
+  const fade = ctx.createRadialGradient(32, 32, 4, 32, 32, 32);
+  fade.addColorStop(0, '#fff');
+  fade.addColorStop(1, '#fff0');
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, 64, 64);
+  return canvas;
+}
+const pale = new THREE.Color(0xe8eef2);
+// smoke cloud that stays within a building's width (radius 8)
+function billow({ x, y, z }) {
+  const count = document.body.classList.contains('mobile') ? 24 : 45;
+  const puffs = Array.from({ length: count }, (_, i) => {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: i % 2 ? 0x6f7275 : 0x999ca0, depthWrite: false }));
+    sprite.visible = false;
+    sprite.userData = { shade: i % 2 ? 0x6f7275 : 0x999ca0, angle: Math.random() * 6.28, reach: Math.sqrt(Math.random()) * 5.5, rise: Math.random() * 3 };
+    scene.add(sprite);
+    return sprite;
+  });
+  effects.push({ time: 0, meshes: puffs, step: t => {
+    const age = t - 2, left = Math.max(0, 1 - age);
+    for (const p of puffs) {
+      const { angle, reach, rise } = p.userData;
+      p.visible = age >= 0;
+      p.position.set(x + Math.cos(angle) * reach, y + 0.8 + rise, z + Math.sin(angle) * reach);
+      p.scale.setScalar(5);
+      p.material.opacity = 0.75 * left;
+      p.material.color.set(p.userData.shade).lerp(pale, 1 - left);
+    }
+    return age > 1;
   } });
 }
 
@@ -439,12 +480,27 @@ function show_menu(title) {
   $('#message').text(title);
   $('#menu').show();
 }
+const glow_safe = new Map();
+function over_glow(material) {
+  if (!glow_safe.has(material)) {
+    const copy = Object.assign(material.clone(), { transparent: true });
+    if (copy.color.getHSL({}).l < 0.05) Object.assign(copy, { metalness: 0, roughness: 1 }).color.set(0x020203);
+    glow_safe.set(material, copy);
+  }
+  return glow_safe.get(material);
+}
 function add_item(item) {
   const group = new THREE.Group();
   const color = item_mesh(item.type, group);
+  const bounds = new THREE.Box3().setFromObject(group), middle = bounds.getCenter(new THREE.Vector3());
+  const radius = Math.max(0.55, bounds.getSize(new THREE.Vector3()).length() / 2 + 0.05);
+  group.children.forEach(part => part.position.sub(middle));
+  group.traverse(part => {
+    if (part.isMesh) Object.assign(part, { material: over_glow(part.material), renderOrder: 1 });
+  });
   const label = text_sprite(item.type === 'Bomb' ? 'Grenade' : item.type, 1.3);
-  label.position.y = 0.55;
-  const glow_ball = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 8), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false }));
+  label.position.y = radius + 0.1;
+  const glow_ball = new THREE.Mesh(new THREE.SphereGeometry(radius, 16, 12), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false }));
   group.add(label, glow_ball);
   group.position.set(item.x, item.y + 0.5, item.z);
   scene.add(group);
@@ -497,7 +553,7 @@ function on_message({ data }) {
     snapshot.forEach(p => { const old = seen_at.get(p.id); if (old && Math.hypot(p.x - old.x, p.z - old.z) > 0.03) blip(p); seen_at.set(p.id, { x: p.x, z: p.z }); });
     $('#zone').text(message.zone);
     const mine = snapshot.find(p => p.id === me.id);
-    if (mine) Object.assign(me, { health: mine.health, alive: mine.alive, kills: mine.kills, owned: mine.owned, kits: mine.kits, armour: mine.armour, bombs: mine.bombs, meds: mine.meds, gun: me.owned.includes(me.gun) ? me.gun : mine.gun, car: mine.car });
+    if (mine) Object.assign(me, { health: mine.health, alive: mine.alive, kills: mine.kills, owned: mine.owned, kits: mine.kits, armour: mine.armour, vest: mine.vest, bombs: mine.bombs, meds: mine.meds, gun: me.owned.includes(me.gun) ? me.gun : mine.gun, car: mine.car });
     if (mine && !me.owned.includes(me.gun)) me.gun = mine.gun;
     me.gun = me.owned.includes(me.gun) ? me.gun : me.owned[0] || null;
   }
@@ -648,6 +704,7 @@ function move(dt, now) {
   const free = (px, pz) => !world.walk_blocked(parked, me.x, me.z, px, me.y, pz) && Math.abs(px) < world.half_size && Math.abs(pz) < world.half_size && !world.hit(px, me.y + 0.44, pz, 0.35, heights[me.stance] - 0.44);
   if (free(x, me.z)) me.x = x;
   if (free(me.x, z)) me.z = z;
+  if (world.hit(me.x, me.y + 0.44, me.z, 0.35, 0.5)) me.y = world.surface(me.x, me.y, me.z);
   const floor = world.ground(me.x, me.y, me.z);
   me.vy -= 18 * dt;
   if (me.vy > 0 && world.hit(me.x, me.y + me.vy * dt, me.z, 0.2, heights[me.stance])) me.vy = 0;
@@ -680,6 +737,20 @@ function prompt_text() {
   if (me.y < 1 && cars.some((c, i) => car_drivers[i] === null && Math.hypot(c.position.x - me.x, c.position.z - me.z) < 4)) return 'Press G to drive';
   return [...items.values()].some(needs_swap) ? 'Press E to switch' : '';
 }
+// a tap is a normal throw, holding for a second adds distance
+const throw_power = () => 1 + 0.35 * Math.min(1, (performance.now() - charge) / 1000);
+function aim_marker() {
+  if (!marker) {
+    marker = new THREE.Mesh(new THREE.RingGeometry(0.6, 0.9, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffc53d, depthTest: false }));
+    marker.renderOrder = 10;
+  }
+  if (!marker.parent) scene.add(marker);
+  if (!me?.alive || me.down) charge = 0;
+  marker.visible = !!charge;
+  if (!charge) return;
+  const land = world.throw_to(me.x, me.y + 1.5, me.z, me.yaw, me.pitch, throw_power());
+  marker.position.set(land.x, land.y + 0.08, land.z);
+}
 function draw_map() {
   const ctx = $('#map')[0].getContext('2d'), scale = 170 / (world.half_size * 2 + 4);
   ctx.fillStyle = '#33442a';
@@ -694,7 +765,14 @@ function draw_map() {
   snapshot.filter(p => p.alive && me && (p.id === me.id || (blips.get(p.id) > performance.now() && in_their_range(p)))).sort(a => a.id === me.id ? 1 : -1).forEach(p => {
     ctx.fillStyle = me && p.id === me.id ? '#4da3ff' : '#ff4d4d';
     ctx.beginPath();
-    ctx.arc(85 - p.x * scale, 85 - p.z * scale, 3.5, 0, 7);
+    const x = 85 - p.x * scale, y = 85 - p.z * scale, facing = p.id === me.id ? me.yaw : p.angle || 0;
+    const dx = -Math.sin(facing), dy = -Math.cos(facing);
+    ctx.arc(x, y, 3.5, 0, 7);
+    if (p.id === me.id) {
+      ctx.moveTo(x + dx * 10, y + dy * 10);
+      ctx.lineTo(x + dx * 2 - dy * 4, y + dy * 2 + dx * 4);
+      ctx.lineTo(x + dx * 2 + dy * 4, y + dy * 2 - dx * 4);
+    }
     ctx.fill();
   });
 }
@@ -762,7 +840,7 @@ function render(now) {
   sun.position.set(90, 130, 50).add(sun.target.position);
   zone.scale.set(radius, 1, radius);
   items.forEach(item => item.group.position.y = item.y + 0.55 + Math.sin(now / 350 + item.id) * 0.12);
-  items.forEach(item => item.label.visible = camera.position.distanceTo(item.group.position) < 18);
+  items.forEach(item => { const far = camera.position.distanceTo(item.group.position); item.group.visible = far < 80; item.label.visible = far < 18; });
   effects = effects.filter(effect => {
     if (!effect.step(effect.time += dt)) return true;
     effect.meshes.forEach(mesh => { scene.remove(mesh); dispose(mesh); });
@@ -774,8 +852,10 @@ function render(now) {
   const loading = !!(me?.alive && reload_gun);
   $('#reload').toggle(loading);
   if (loading) $('#reload_arc').css('stroke-dashoffset', Math.max(0, (reload_until - now) / stat(reload_gun).reload) * 100);
+  aim_marker();
+  $('#outside').toggle(!!me?.alive && Math.hypot(me.x, me.z) > radius);
   draw_map();
-  renderer.render(scene, camera);
+  draw(renderer, scene, camera, world?.name, $('#fx').prop('checked') && !document.body.classList.contains('mobile'));
 }
 
 const invite = new URLSearchParams(location.search).get('room')?.toUpperCase().slice(0, 8);
@@ -834,7 +914,7 @@ addEventListener('keydown', e => {
     const next = me.stance === (key === 'c' ? 1 : 2) ? 0 : key === 'c' ? 1 : 2;
     if (!world.hit(me.x, me.y + 0.4, me.z, 0.3, heights[next] - 0.4)) me.stance = next;
   }
-  if (key === 'f' && me.alive && me.bombs) send({ type: 'bomb' });
+  if (key === 'f' && me.alive && me.bombs && !me.down) charge = charge || performance.now();
   if (key === 'q') send({ type: 'heal' });
   if (key === 'e') items.forEach(item => { if (Math.hypot(item.x - me.x, item.z - me.z) < 1.6 && Math.abs(item.y - me.y) < 1) send({ type: 'pick', item_id: item.id, swap: true }); });
   if (key === 'r') reload(performance.now());
@@ -842,7 +922,12 @@ addEventListener('keydown', e => {
   if (key === 'n') $('#map').toggleClass('full');
   if (key === 'm') muted = !muted;
 });
-addEventListener('keyup', e => keys[e.code.replace('Key', '').toLowerCase()] = false);
+addEventListener('keyup', e => {
+  keys[e.code.replace('Key', '').toLowerCase()] = false;
+  if (e.code !== 'KeyF' || !charge) return;
+  if (me?.alive && !me.down) send({ type: 'bomb', power: throw_power() });
+  charge = 0;
+});
 renderer.domElement.addEventListener('mousedown', e => {
   if (!me?.alive) return;
   renderer.domElement.requestPointerLock();
@@ -850,7 +935,7 @@ renderer.domElement.addEventListener('mousedown', e => {
   if (e.button === 2) zooming = true;
 });
 addEventListener('mouseup', e => { if (e.button === 0) mouse_down = false; if (e.button === 2) zooming = false; });
-addEventListener('blur', () => { mouse_down = zooming = false; for (const key in keys) keys[key] = false; });
+addEventListener('blur', () => { mouse_down = zooming = false; charge = 0; for (const key in keys) keys[key] = false; });
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('mousemove', e => {
   if (!document.pointerLockElement || !me) return;

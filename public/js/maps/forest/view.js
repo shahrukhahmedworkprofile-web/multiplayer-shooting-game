@@ -10,6 +10,6 @@ export default {
     foliage(crown(110, ball(3), 2), leaf_card([125, 45, 24]), trees, t => set(t.x, 9, t.z, t.s));
     foliage(crown(45, ball(1.25), 1), leaf_card([95, 50, 26]), world.bushes, b => set(b.x, b.s * 0.75, b.z, b.s));
     scatter(new THREE.DodecahedronGeometry(1.25), 0x5f6b55, rocks, r => set(r.x, r.s * 0.7, r.z, r.s));
-    for (const h of world.houses) add(new THREE.ConeGeometry(12, 4, 4).rotateY(Math.PI / 4), paint(0x5a2f22), h.x, h.stories * world.floor_height + 2, h.z);
+    for (const h of world.houses.filter(h => !h.roof)) add(new THREE.ConeGeometry(12, 4, 4).rotateY(Math.PI / 4), paint(0x5a2f22), h.x, h.stories * world.floor_height + 2, h.z);
   }
 };

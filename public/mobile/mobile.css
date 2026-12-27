@@ -53,3 +53,4 @@ body.mobile #map:not(.full) { width: 96px; height: 96px; }
 body.mobile #zone { top: 108px !important; font-size: 11px; }
 body.mobile #feed { font-size: 11px; top: 56px !important; left: 8px !important; }
 body.mobile #score { font-size: 11px !important; }
+#touch #t_bomb { right: calc(3.2 * var(--s) + env(safe-area-inset-right)); bottom: calc(0.15 * var(--s) + env(safe-area-inset-bottom)); }

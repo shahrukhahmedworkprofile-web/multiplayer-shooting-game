@@ -13,6 +13,6 @@ export default {
       scatter(new THREE.CapsuleGeometry(0.23, 1.2, 4, 8), green, trees, t => set(t.x + side * 1.15, 2.8 + side * 0.3, t.z, 1));
     }
     scatter(new THREE.DodecahedronGeometry(1.25), 0xb5804a, rocks, r => set(r.x, r.s * 0.7, r.z, r.s));
-    for (const h of world.houses) add(new THREE.SphereGeometry(5, 24, 12, 0, 7, 0, Math.PI / 2), paint(0xd2a760), h.x, h.stories * world.floor_height, h.z);
+    for (const h of world.houses.filter(h => !h.roof)) add(new THREE.SphereGeometry(5, 24, 12, 0, 7, 0, Math.PI / 2), paint(0xd2a760), h.x, h.stories * world.floor_height, h.z);
   }
 };

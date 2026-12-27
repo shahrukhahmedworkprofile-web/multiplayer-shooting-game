@@ -42,7 +42,13 @@ function start_match(room, options) {
   const types = ['Rifle', 'SMG', 'Medkit', 'Shotgun', 'Pistol', 'Armour', 'Sniper', 'Bomb', 'PistolKit', 'SMGKit', 'RifleKit', 'ShotgunKit', 'SniperKit'];
   // most items sit inside buildings, one per floor, and only a few outside
   room.items = [];
-  world.houses.forEach((h, i) => Array.from({ length: h.stories }, (_, n) => n).forEach(level => room.items.push({ id: room.items.length, type: types[(i * 5 + level) % types.length], x: h.x + (level % 3 - 1) * 2.5, y: level * world.floor_height, z: h.z - 2 })));
+  const place = (type, x, y, z) => room.items.push({ id: room.items.length, type, x, y, z });
+  world.houses.forEach(h => {
+    for (let level = 0; level < h.stories + (h.roof ? 1 : 0); level++) for (const side of [-1, 1]) {
+      const type = level === 0 && side < 0 ? 'Medkit' : types[Math.floor(Math.random() * types.length)];
+      place(type, h.x + side * 2.5, level * world.floor_height, h.z - 2);
+    }
+  });
   [...types, 'Medkit', 'Medkit', 'Rifle', 'SMG', 'Armour', ...(room.level ? ['Pistol', 'SMG', 'Rifle', 'Shotgun', 'Pistol', 'SMG', 'Rifle', 'Pistol', 'SMG', 'Rifle', 'Shotgun', 'SMG', 'Rifle', 'Pistol'] : [])].forEach(type => room.items.push({ id: room.items.length, type, y: 0, ...free_spot(world) }));
   room.players.forEach(p => Object.assign(p, free_spot(world), { down: 0, seq: 0, used: {}, reloading: null, health: 100, alive: true, kills: 0, victims: [], y: 0, stance: 0, car: null, gun: null, owned: [], kits: [], armour: 0, bombs: 0, meds: 0, peak: 0, moved: Date.now(), fired: 0 }));
   room.grace = Date.now() + 15000;
@@ -95,7 +101,7 @@ function drop_loot(room, p) {
   loot.forEach((type, i) => {
     let x = p.x + Math.cos(i * 2.4) * 1.5, z = p.z + Math.sin(i * 2.4) * 1.5;
     if (room.world.hit(x, y + 0.4, z, 0.3, 1)) ({ x, z } = p);
-    const item = { id: room.next_item++, type, x, y, z };
+    const item = { id: room.next_item++, type, x, y, z, vest: type === 'Armour' ? p.vest : undefined };
     room.items.push(item);
     broadcast(room, { type: 'added', item });
   });
@@ -135,6 +141,20 @@ function ram(room, driver, car, speed, now) {
   check_winner(room);
 }
 
+function smoke(room, thrower, x, y, z) {
+  const hit = new Set(), end = Date.now() + 1000;
+  const timer = setInterval(() => {
+    if (!room.playing || Date.now() > end) return clearInterval(timer);
+    room.players.forEach(p => {
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (!p.alive || hit.has(p) || d > 8 || Math.abs(p.y - y) > 5 || !clear(room, { x, y: y - 1, z }, p)) return;
+      hit.add(p);
+      hurt(room, p, Math.round(60 - 25 * d / 8), p === thrower ? null : thrower, undefined, true);
+    });
+    check_winner(room);
+  }, 200);
+}
+
 function supply_drop(room) {
   const { x, z } = free_spot(room.world);
   broadcast(room, { type: 'drop', x, z });
@@ -169,6 +189,7 @@ function pick(room, player, data) {
       } else if (item.type === 'Armour') {
         if (player.armour >= 50) return;
         player.armour = 50;
+        player.vest = item.vest ?? item.id % 5;
       } else if (item.type === 'Bomb') {
         if (player.bombs >= 3) return;
         player.bombs++;
@@ -270,13 +291,10 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
     if (data.type === 'bomb' && !player.down && player.bombs > 0 && Number.isFinite(player.angle)) {
       player.bombs--;
       const from = { x: player.x, y: player.y + 1.5, z: player.z };
-      const { x, y, z } = room.world.throw_to(from.x, from.y, from.z, player.angle, player.pitch || 0);
-      broadcast(room, { type: 'bomb', from, x, y, z });
-      setTimeout(() => {
-        if (!room.playing) return;
-        room.players.forEach(p => { if (p !== player && Math.hypot(p.x - x, p.z - z) <= 8 && clear(room, { x, y: y - 1, z }, p)) hurt(room, p, 50, player); });
-        check_winner(room);
-      }, 1500);
+      const throwing = { angle: player.angle, pitch: player.pitch || 0, power: Math.max(1, Math.min(1.35, Number(data.power) || 1)) };
+      const { x, y, z } = room.world.throw_to(from.x, from.y, from.z, throwing.angle, throwing.pitch, throwing.power);
+      broadcast(room, { type: 'bomb', from, x, y, z, ...throwing });
+      setTimeout(() => room.playing && smoke(room, player, x, y, z), 2000);
     }
     if (data.type === 'heal' && player.meds > 0 && player.health < 100) {
       player.meds--;

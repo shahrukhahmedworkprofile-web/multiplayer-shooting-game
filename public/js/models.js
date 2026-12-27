@@ -53,6 +53,7 @@ export function item_mesh(type, group) {
     box(0.2, 0.05, 0.05, black, 0, 0.19, 0, group);
     for (const z of [0.11, -0.11]) { box(0.2, 0.06, 0.01, red, 0, 0, z, group); box(0.06, 0.2, 0.01, red, 0, 0, z, group); }
   } else if (item.type === 'Armour') {
+    const olive = paint(vest_colors[item.vest ?? item.id % vest_colors.length]);
     box(0.42, 0.34, 0.16, olive, 0, -0.06, 0, group);
     for (const x of [-0.14, 0.14]) box(0.1, 0.2, 0.14, olive, x, 0.2, 0, group);
     for (const x of [-0.12, 0, 0.12]) box(0.1, 0.13, 0.05, black, x, -0.13, 0.1, group);
@@ -65,8 +66,9 @@ export function item_mesh(type, group) {
   const color = item.type.endsWith('Kit') ? 0xc04dff : { Medkit: 0x4dff6a, Armour: 0x4db8ff, Bomb: 0xff5a3d }[item.type] || 0xffd23d;
   return color;
 }
+export const vest_colors = [0x141518, 0x1f4f9e, 0x9e2a2a, 0x3d5a2c, 0x6b3f94];
 export function make_armour(model, bones) {
-  const black = paint(0x141518, 0.3, 0.6), gear = [], skins = [], eyes = new THREE.Box3(), heads = [], covered = [];
+  const black = paint(vest_colors[0], 0.3, 0.6).clone(), gear = [], skins = [], eyes = new THREE.Box3(), heads = [], covered = [];
   model.traverse(o => o.isSkinnedMesh && skins.push(o));
   model.updateMatrixWorld(true);
   for (const mesh of skins) {
@@ -137,5 +139,6 @@ export function make_armour(model, bones) {
   model.add(helmet);
   helmet.updateMatrixWorld(true);
   bones.Head.attach(helmet);
-  return { gear: [...gear, helmet], covered };
+  model.traverse(o => o.userData.torso && covered.push(o));
+  return { gear: [...gear, helmet], covered, shade: black };
 }

@@ -9,6 +9,6 @@ export default {
     scatter(new THREE.CylinderGeometry(0.3, 0.4, 4, 8), 0x4a382a, trees, t => set(t.x, 2, t.z));
     [[2.4, 2.8, 0x2f5a52], [1.8, 4.4, 0x4d7d78], [1.2, 5.9, 0xeef6fb]].forEach(([r, y, color]) => scatter(new THREE.ConeGeometry(r, 2.6, 9), color, trees, t => set(t.x, y, t.z)));
     scatter(new THREE.IcosahedronGeometry(1.25), 0xcfe3f5, rocks, r => set(r.x, r.s * 0.7, r.z, r.s));
-    for (const h of world.houses) add(new THREE.ConeGeometry(12, 5, 4).rotateY(Math.PI / 4), paint(0xffffff), h.x, h.stories * world.floor_height + 2.5, h.z);
+    for (const h of world.houses.filter(h => !h.roof)) add(new THREE.ConeGeometry(12, 5, 4).rotateY(Math.PI / 4), paint(0xffffff), h.x, h.stories * world.floor_height + 2.5, h.z);
   }
 };

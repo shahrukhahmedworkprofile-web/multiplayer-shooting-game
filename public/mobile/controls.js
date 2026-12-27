@@ -16,7 +16,7 @@
   root.id = 'touch';
   root.innerHTML = `<div id="look"></div><div id="stick"><i></i></div>
     <button id="t_fire">FIRE</button><button id="t_zoom">Zoom</button><button id="t_jump">Jump</button>
-    <button id="t_crouch">Crouch</button><button id="t_crawl">Crawl</button><button id="t_reload">Reload</button>
+    <button id="t_crouch">Crouch</button><button id="t_crawl">Crawl</button><button id="t_reload">Reload</button><button id="t_bomb">Bomb</button>
     <button id="t_map">Map</button><button id="t_sprint">Run</button><button id="t_full">⛶</button><button id="t_action" hidden></button>
     <div id="rotate">Turn your phone sideways</div>`;
   document.body.append(root);
@@ -86,6 +86,8 @@
   on_press('t_crouch', () => tap('KeyC'));
   on_press('t_crawl', () => tap('KeyZ'));
   on_press('t_reload', () => tap('KeyR'));
+  on_press('t_bomb', e => { e.target.setPointerCapture(e.pointerId); key('KeyF', true); });
+  for (const type of ['pointerup', 'lostpointercapture']) $id('t_bomb').addEventListener(type, () => key('KeyF', false));
   on_press('t_map', () => tap('KeyN'));
   // Run: one tap holds sprint. An empty stamina bar switches it off until stamina recovers.
   const sprint = $id('t_sprint');

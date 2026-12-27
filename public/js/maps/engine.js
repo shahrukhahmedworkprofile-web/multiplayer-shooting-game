@@ -33,7 +33,7 @@
   const trees = scatter(n_trees), bushes = scatter(n_bushes), rocks = scatter(n_rocks);
   const fields = layout.fields.map(([x, z]) => ({ x, z, r: 9 }));
   // extra trees in the new outer ring keep the original centre unchanged
-  for (let i = 0; i < n_trees / 3; i++) { const a = rnd(0, 6.28), r = rnd(148, 166); trees.push({ x: Math.max(-167, Math.min(167, Math.cos(a) * r * 1.2)), z: Math.max(-167, Math.min(167, Math.sin(a) * r * 1.2)), s: rnd(0.7, 1.4) }); }
+  for (let i = 0; i < n_trees / 3; i++) { const a = rnd(0, 6.28), r = rnd(148, 166); const spot = ({ x: Math.max(-167, Math.min(167, Math.cos(a) * r * 1.2)), z: Math.max(-167, Math.min(167, Math.sin(a) * r * 1.2)), s: rnd(0.7, 1.4) }); if (open(spot.x, spot.z)) trees.push(spot); }
   trees.forEach(t => add('trunk', t.x, 0, t.z, 0.8, 4, 0.8));
   rocks.forEach(r => add('rock', r.x, 0, r.z, r.s * 2, r.s * 1.5, r.s * 2));
   const hidden = (x, z) => bushes.some(b => Math.hypot(x - b.x, z - b.z) < b.s * 1.3) || fields.some(f => Math.abs(x - f.x) < f.r && Math.abs(z - f.z) < f.r);
@@ -49,17 +49,20 @@
   const near = (x, z) => grid.get(`${cell(x)},${cell(z)}`) || [];
   const hit = (x, y, z, pad, height) => near(x, z).some(b => Math.abs(x - b.x) < b.w / 2 + pad && Math.abs(z - b.z) < b.d / 2 + pad && y < b.y + b.h && y + height > b.y);
   const ground = (x, y, z) => near(x, z).reduce((top, b) => Math.abs(x - b.x) < b.w / 2 + 0.2 && Math.abs(z - b.z) < b.d / 2 + 0.2 && b.y + b.h <= y + 0.45 ? Math.max(top, b.y + b.h) : top, 0);
-  const throw_to = (x, y, z, angle, pitch) => {
-    let vy = Math.sin(pitch) * 18 + 6;
-    const speed = Math.cos(pitch) * 18;
-    for (let t = 0; t < 1.5; t += 0.05) {
-      const nx = x + Math.sin(angle) * speed * 0.05, nz = z + Math.cos(angle) * speed * 0.05;
+  const throw_to = (x, y, z, angle, pitch, power = 1) => {
+    let vy = (Math.sin(pitch) * 18 + 6) * power, speed = Math.cos(pitch) * 18 * power;
+    const path = [{ x, y, z }];
+    for (let t = 0; t < 8; t += 0.05) {
       vy -= 0.8;
-      const ny = y + vy * 0.05;
-      if (ny < 0 || hit(nx, ny, nz, 0.1, 0.1)) break;
-      x = nx; y = ny; z = nz;
+      const nx = x + Math.sin(angle) * speed * 0.05, nz = z + Math.cos(angle) * speed * 0.05, ny = Math.max(0, y + vy * 0.05);
+      if (!hit(nx, ny, nz, 0.1, 0.1)) { x = nx; y = ny; z = nz; }
+      else if (speed) { speed = 0; vy = Math.min(vy, 0); }
+      else if (vy < 0) break;
+      else vy = 0;
+      path.push({ x, y, z });
+      if (y === 0) break;
     }
-    return { x, y, z };
+    return { x, y, z, path };
   };
   // cars are boxes 2.4 wide and 3.9 long, turned by their angle. a car is { x, z, angle }
   const in_car = (c, x, z, pad = 0) => {
@@ -76,7 +79,9 @@
   const walk_blocked = (cars, from_x, from_z, x, y, z) => cars.some(c => y < 1.4 && in_car(c, x, z, 0.35) && !(in_car(c, from_x, from_z, 0.35) && Math.hypot(x - c.x, z - c.z) > Math.hypot(from_x - c.x, from_z - c.z)));
   // first free place around a car for a person to stand or lie
   const beside = (car, cars, spots) => spots.map(([side, ahead]) => car_spot(car, side, ahead)).find(p => Math.abs(p.x) < half_size && Math.abs(p.z) < half_size && !hit(p.x, 0.4, p.z, 0.35, 1.4) && !car_at(cars, p.x, 0, p.z, 0.3));
-  return { name: layout.name, half_size, floor_height, houses, boxes, trees, bushes, rocks, fields, hidden, hit, ground, throw_to, in_car, car_at, car_walls, car_touches, walk_blocked, beside };
+  // highest step under a body that has sunk into stairs
+  const surface = (x, y, z) => near(x, z).reduce((top, b) => Math.abs(x - b.x) < b.w / 2 + 0.35 && Math.abs(z - b.z) < b.d / 2 + 0.35 && b.y + b.h <= y + 1.4 ? Math.max(top, b.y + b.h) : top, y);
+  return { surface, name: layout.name, half_size, floor_height, houses, boxes, trees, bushes, rocks, fields, hidden, hit, ground, throw_to, in_car, car_at, car_walls, car_touches, walk_blocked, beside };
   }
   if (typeof module !== 'undefined') module.exports = make; else root.make_world = name => make(root.layouts[name]);
 })(this);

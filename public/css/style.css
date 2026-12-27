@@ -46,3 +46,4 @@ body.over #menu{top:56%;max-height:78%}
 body.over #menu{left:50%!important;top:55%!important;transform:translate(-50%,-50%)!important;max-height:80%!important}
 body.over #mykills{right:auto;box-sizing:border-box}
 #drawer{padding:0;width:min(300px,80vw)}#guide{height:100%;overflow-y:auto;box-sizing:border-box;padding:20px 20px 48px;overscroll-behavior:contain;touch-action:pan-y}
+#outside{display:none;position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse,#ff00001f 30%,#c8000080 100%)}
