@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { draw } from './graphics.js';
+import { draw, pond } from './graphics.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -105,7 +105,8 @@ function pose(s, data, dt) {
   s.saved = [];
   const driving = data.car != null;
   if (data.moving && !driving) s.phase += Math.min(moved, 0.3) * 2.6;
-  const name = !data.alive ? 'Death' : driving || stance === 2 ? 'Idle_Neutral' : data.moving ? (data.sprint ? 'Run' : gun ? 'Run_Shoot' : 'Walk') : gun ? 'Idle_Gun_Pointing' : 'Idle_Neutral';
+  const falling = data.y - world.ground(data.x, data.y, data.z) > 0.6;
+  const name = !data.alive ? 'Death' : driving || stance === 2 || falling ? 'Idle_Neutral' : data.moving && stance === 1 ? 'Walk' : data.moving ? (data.sprint ? 'Run' : gun ? 'Run_Shoot' : 'Walk') : gun ? 'Idle_Gun_Pointing' : 'Idle_Neutral';
   if (s.clip !== name) { s.actions[s.clip]?.fadeOut(0.2); s.actions[name].reset().fadeIn(0.2).play(); s.clip = name; }
   s.mixer.update(dt);
   s.model.rotation.x = stance === 2 ? Math.PI / 2 : 0;
@@ -117,22 +118,26 @@ function pose(s, data, dt) {
   const spot = (x, y, z) => s.group.localToWorld(v(x, y, z));
   s.group.updateMatrixWorld(true);
   if (driving) return sit(s, keep, dir, spot);
-  const air = data.y - world.ground(data.x, data.y, data.z) > 0.25;
-  if (stance === 1 || (air && !stance)) {
-    const kneel = !air;
-    const ankles = ['L', 'R'].map(k => b[`Ankle${k}`].getWorldPosition(v()));
-    s.model.position.y = kneel ? -0.42 : 0;
+  const high = data.y - world.ground(data.x, data.y, data.z) > 0.6;
+  s.tuck = (s.tuck || 0) + ((high && !stance ? 1 : 0) - (s.tuck || 0)) * Math.min(1, dt * 7);
+  s.squat = stance === 2 ? 0 : (s.squat || 0) + ((stance === 1 ? 1 : 0) - (s.squat || 0)) * Math.min(1, dt * 10);
+  if (s.squat > 0.01 || s.tuck > 0.01) {
+    const sides = ['L', 'R'].map(k => ({ leg: [b[`UpperLeg${k}`], b[`LowerLeg${k}`], b[`Ankle${k}`]], foot: b[`Foot${k}`] }));
+    for (const side of sides) {
+      side.ankle = side.leg[2].getWorldPosition(v());
+      side.sole = side.foot.getWorldPosition(v());
+    }
+    s.model.position.set(0, -0.36 * s.squat, -0.08 * s.squat);
     s.group.updateMatrixWorld(true);
-    ['L', 'R'].forEach((k, i) => {
-      const leg = [b[`UpperLeg${k}`], b[`LowerLeg${k}`], b[`Ankle${k}`]], foot = b[`Foot${k}`];
+    sides.forEach(({ leg, foot, ankle, sole }, i) => {
       keep(leg[0], leg[1], foot);
-      const goal = ankles[i];
-      goal.add(kneel ? dir(0, i ? 0.05 : 0, i ? -0.45 : 0.22) : dir(0, i ? 0.08 : 0.18, i ? -0.08 : 0.08));
-      reach(...leg, goal, dir(0, kneel && i ? -1 : 0, 1));
-      foot.position.copy(foot.parent.worldToLocal(leg[2].getWorldPosition(v())));
+      const move = dir(0, (i ? 0.08 : 0.2) * s.tuck, (i ? -0.12 : 0.14) * s.squat + (i ? -0.08 : 0.1) * s.tuck);
+      reach(...leg, ankle.clone().add(move), dir(i ? -0.15 : 0.15, 0, 1));
+      // the foot is a separate bone: move it exactly as far as the ankle really moved
+      foot.position.copy(foot.parent.worldToLocal(sole.add(leg[2].getWorldPosition(v()).sub(ankle))));
     });
     keep(b.Abdomen);
-    point(b.Abdomen, b.Torso, dir(0, 1, kneel ? 0.15 : 0.05));
+    point(b.Abdomen, b.Torso, dir(0, 1, 0.28 * s.squat + 0.05 * s.tuck));
   }
   if (stance === 2) {
     keep(b.Chest, b.Neck);
@@ -200,7 +205,14 @@ function update_soldier(data, dt) {
   s.label.visible = data.alive;
   const k = data.id === me.id ? 1 : Math.min(1, dt * 15), p = s.group.position;
   p.x += (data.x - p.x) * k; p.z += (data.z - p.z) * k;
-  p.y += (data.y - p.y) * (Math.abs(data.y - p.y) > 0.6 ? 1 : Math.min(1, dt * 14));
+  if (data.id === me.id) {
+    const change = data.y - (s.prev_y ?? data.y), grounded = data.y - world.ground(data.x, data.y, data.z) < 0.05;
+    if (grounded && Math.abs(change) <= 0.5) s.step = Math.max(-0.7, Math.min(0.7, (s.step || 0) - change));
+    s.step = (s.step || 0) * Math.exp(-dt * 11);
+    s.prev_y = data.y;
+    p.y = data.y + s.step;
+  } else p.y += (data.y - p.y) * (Math.abs(data.y - p.y) > 4 ? 1 : Math.min(1, dt * 14));
+  wade(s, data);
   s.group.rotation.y = data.angle || 0;
   if (data.alive && data.car != null) {
     s.group.rotation.y = cars[data.car].rotation.y;
@@ -706,6 +718,7 @@ function move(dt, now) {
   if (free(me.x, z)) me.z = z;
   if (world.hit(me.x, me.y + 0.44, me.z, 0.35, 0.5)) me.y = world.surface(me.x, me.y, me.z);
   const floor = world.ground(me.x, me.y, me.z);
+  if (me.vy <= 0 && !jump_at && me.y > floor && me.y - floor <= 0.45) me.y = floor;
   me.vy -= 18 * dt;
   if (me.vy > 0 && world.hit(me.x, me.y + me.vy * dt, me.z, 0.2, heights[me.stance])) me.vy = 0;
   me.y += me.vy * dt;
@@ -808,8 +821,8 @@ function render(now) {
   const scoped = !!(zooming && me?.alive && me.gun === 'Sniper');
   if (view) {
     const flat = Math.cos(view.pitch), forward = new THREE.Vector3(Math.sin(view.yaw) * flat, Math.sin(view.pitch), Math.cos(view.yaw) * flat);
-    const gap = view.y - (me.cam_y ?? view.y);
-    me.cam_y = Math.abs(gap) > 1.5 ? view.y : (me.cam_y ?? view.y) + gap * Math.min(1, dt * 9);
+    const body = soldiers.get(view.id ?? me.id);
+    me.cam_y = body && (view.id ?? me.id) === me.id && me.alive ? body.group.position.y : (me.cam_y ?? view.y) + (view.y - (me.cam_y ?? view.y)) * (Math.abs(view.y - (me.cam_y ?? view.y)) > 4 ? 1 : Math.min(1, dt * 12));
     const eye = new THREE.Vector3(view.x, me.cam_y + heights[view.stance || 0] - 0.1, view.z);
     const shoulder = new THREE.Vector3(-Math.cos(view.yaw), 0, Math.sin(view.yaw)).multiplyScalar(0.7);
     const wanted = scoped ? eye.clone().addScaledVector(forward, 0.5) : eye.clone().addScaledVector(forward, -3.8).add(shoulder).setY(eye.y + 0.6 - forward.y * 3);
@@ -962,3 +975,42 @@ function place_results() {
   $('#mykills').css({ left: Math.max(6, form.left - $('#mykills').outerWidth() - 12), top: form.top, width: Math.max(110, Math.min(230, form.left - 20)) });
 }
 setInterval(place_results, 100);
+
+// walking through the pond: a splash and a spreading ring for every step
+const ripples = [];
+function wade(s, data) {
+  const p = s.group.position;
+  if (!data.alive || data.car != null || p.y > 0.3 || Math.hypot(p.x - pond.x, p.z - pond.z) > 6) return void (s.wet = null);
+  s.wet ||= { x: p.x, z: p.z };
+  if (Math.hypot(p.x - s.wet.x, p.z - s.wet.z) < 1.3) return;
+  s.wet = { x: p.x, z: p.z };
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.38, 28), new THREE.MeshBasicMaterial({ color: 0xdff6ff, transparent: true, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.set(p.x, 0.25, p.z);
+  scene.add(ring);
+  ripples.push({ ring, born: performance.now() });
+  const far = Math.hypot(p.x - me.x, p.z - me.z);
+  if (far < 20) splash(0.6 * (1 - far / 20), side_of(p.x, p.z));
+}
+function splash(volume, pan) {
+  if (muted || !audio) return;
+  const buffer = audio.createBuffer(1, audio.sampleRate * 0.4, audio.sampleRate), samples = buffer.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) samples[i] = (Math.random() * 2 - 1) * Math.min(1, i / 600) * (1 - i / samples.length) ** 2 * (0.6 + 0.4 * Math.sin(i / 170));
+  const source = audio.createBufferSource(), filter = audio.createBiquadFilter(), gain = audio.createGain(), stereo = audio.createStereoPanner();
+  source.buffer = buffer;
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(2200, audio.currentTime);
+  filter.frequency.exponentialRampToValueAtTime(500, audio.currentTime + 0.35);
+  gain.gain.value = volume * Number($('#volume').val());
+  stereo.pan.value = pan;
+  source.connect(filter).connect(gain).connect(stereo).connect(audio.destination);
+  source.start();
+}
+setInterval(() => {
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const { ring, born } = ripples[i], age = (performance.now() - born) / 900;
+    ring.scale.setScalar(1 + age * 3);
+    ring.material.opacity = Math.max(0, 0.7 * (1 - age));
+    if (age >= 1) { scene.remove(ring); ring.geometry.dispose(); ring.material.dispose(); ripples.splice(i, 1); }
+  }
+}, 33);

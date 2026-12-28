@@ -68,7 +68,8 @@ export function item_mesh(type, group) {
 }
 export const vest_colors = [0x141518, 0x1f4f9e, 0x9e2a2a, 0x3d5a2c, 0x6b3f94];
 export function make_armour(model, bones) {
-  const black = paint(vest_colors[0], 0.3, 0.6).clone(), gear = [], skins = [], eyes = new THREE.Box3(), heads = [], covered = [];
+  const black = paint(vest_colors[0], 0.3, 0.6).clone(), gear = [], skins = [], eyes = new THREE.Box3(), torso = new THREE.Box3(), heads = [], covered = [];
+  black.side = THREE.DoubleSide;
   model.traverse(o => o.isSkinnedMesh && skins.push(o));
   model.updateMatrixWorld(true);
   for (const mesh of skins) {
@@ -89,7 +90,7 @@ export function make_armour(model, bones) {
     const index = mesh.geometry.index?.array || [...names.keys()], kept = [];
     for (let t = 0; t < index.length; t += 3) {
       const face = [index[t], index[t + 1], index[t + 2]];
-      if (face.every(i => /^(Abdomen|Torso|Chest|Shoulder|UpperArm)/.test(names[i]))) kept.push(...face);
+      if (face.every(i => /^(Abdomen|Torso|Chest)/.test(names[i]))) kept.push(...face);
     }
     if (!kept.length) continue;
     // inflate along smoothed normals so hard edges do not split open
@@ -97,8 +98,9 @@ export function make_armour(model, bones) {
     const key = i => raw(i).toArray().join();
     for (let i = 0; i < position.count; i++) smooth.set(key(i), (smooth.get(key(i)) || new THREE.Vector3()).add(new THREE.Vector3().fromBufferAttribute(normal, i)));
     const shell = mesh.geometry.clone();
-    for (let i = 0; i < position.count; i++) shell.attributes.position.setXYZ(i, ...raw(i).addScaledVector(smooth.get(key(i)).clone().normalize(), 0.018 * unit).toArray());
+    for (let i = 0; i < position.count; i++) shell.attributes.position.setXYZ(i, ...raw(i).addScaledVector(smooth.get(key(i)).clone().normalize(), 0.03 * unit).toArray());
     shell.setIndex(kept);
+    for (const i of kept) torso.expandByPoint(posed(i));
     shell.clearGroups();
     const coat = new THREE.SkinnedMesh(shell, black);
     coat.position.copy(mesh.position); coat.quaternion.copy(mesh.quaternion); coat.scale.copy(mesh.scale);
@@ -113,7 +115,11 @@ export function make_armour(model, bones) {
   helmet.position.y += 0.04;
   helmet.position.z -= 0.09;
   add(new THREE.SphereGeometry(radius, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.53), black, 0, 0, 0, helmet);
-  add(new THREE.TorusGeometry(radius * 0.99, 0.012, 8, 28), black, 0, -0.01, 0, helmet).rotation.x = Math.PI / 2;
+  // ear, cheek and neck guard, open at the face
+  add(new THREE.SphereGeometry(radius * 1.02, 24, 10, Math.PI / 2 + 0.7, Math.PI * 2 - 1.4, Math.PI * 0.5, Math.PI * 0.3), black, 0, 0, 0, helmet);
+  const trim = paint(0x565d66, 0.5, 0.4);
+  add(new THREE.BoxGeometry(radius * 1.5, 0.022, 0.03), trim, 0, 0.012, radius * 0.96, helmet);
+  for (const side of [-1, 1]) add(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 12), trim, side * radius, -0.03, 0, helmet).rotation.z = Math.PI / 2;
   // while the helmet is on, hair and skin above the rim are pressed under it and hard hats come off
   for (const { mesh, names, posed, raw } of heads) {
     covered.push(mesh);
@@ -124,7 +130,7 @@ export function make_armour(model, bones) {
     const back = to_world.invert();
     for (let i = 0; i < names.length; i++) {
       const at = posed(i), from = at.clone().sub(helmet.position);
-      if (from.y < 0.005 || from.length() < radius * 0.93) continue;
+      if ((from.y < 0.005 && !(from.y > -0.09 && from.z < 0.07)) || from.length() < radius * 0.93) continue;
       const moved = helmet.position.clone().add(from.setLength(radius * 0.93));
       shell.attributes.position.setXYZ(i, ...raw(i).add(moved.applyMatrix4(back).sub(at.applyMatrix4(back))).toArray());
     }
@@ -140,5 +146,18 @@ export function make_armour(model, bones) {
   helmet.updateMatrixWorld(true);
   bones.Head.attach(helmet);
   model.traverse(o => o.userData.torso && covered.push(o));
+  if (!torso.isEmpty()) {
+    const plates = new THREE.Group(), size = torso.getSize(new THREE.Vector3()), mid = torso.getCenter(new THREE.Vector3());
+    const dark = paint(0x20242a, 0.2, 0.8), wide = Math.min(size.x, 0.42);
+    const part = (w, h, d, x, y, z, material = dark) => add(new THREE.BoxGeometry(w, h, d), material, mid.x + x, mid.y + y, z, plates);
+    part(wide * 0.72, size.y * 0.42, 0.035, 0, size.y * 0.1, torso.max.z);
+    part(wide * 0.72, size.y * 0.55, 0.035, 0, size.y * 0.05, torso.min.z);
+    for (const x of [-1, 0, 1]) part(wide * 0.2, size.y * 0.17, 0.055, x * wide * 0.24, -size.y * 0.23, torso.max.z + 0.01, black);
+    for (const x of [-1, 1]) part(wide * 0.14, 0.03, size.z * 0.95, x * wide * 0.27, size.y * 0.47, mid.z);
+    model.add(plates);
+    plates.updateMatrixWorld(true);
+    bones.Chest.attach(plates);
+    gear.push(plates);
+  }
   return { gear: [...gear, helmet], covered, shade: black };
 }

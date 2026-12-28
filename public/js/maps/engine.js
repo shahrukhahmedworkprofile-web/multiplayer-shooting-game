@@ -5,7 +5,7 @@
   const half_size = 170, floor_height = 9.6, H = floor_height;
   const [n_trees, n_bushes, n_rocks] = layout.counts.map(n => Math.round(n * 1.8));
   const outer = [[-130,-130,2,1],[0,-135,1,0],[130,-125,3,0],[-135,0,3,1],[135,10,2,1],[-125,130,1,0],[10,135,3,0],[130,130,2,1]];
-  const houses = [...layout.houses, ...outer].map(([x, z, stories, roof]) => ({ x, z, stories, roof }));
+  const houses = [...layout.houses, ...outer].map(([x, z, stories, roof]) => ({ x, z, stories, roof: stories === 1 ? 0 : roof }));
   const boxes = [], add = (kind, x, y, z, w, h, d) => boxes.push({ kind, x, y, z, w, h, d });
   houses.forEach(({ x, z, stories, roof }, index) => {
     const wall = `wall${index % 3}`;
@@ -26,6 +26,8 @@
         for (const end of [-1, 1]) add(kind, x + s * 6.75, y + H - 0.2, z + end * 7, 2.5, 0.2, 2);
       }
     }
+    // unseen solid steps under the curved roof, so nobody stands or shoots inside it
+    if (!roof) [[12, 0, 1], [6, 1, 1.2], [2.4, 2.2, 1.4]].forEach(([w, y, h]) => add('gable', x, stories * H + y, z, w, h, 16.4));
     if (roof) for (const side of [-1, 1]) { add(wall, x, stories * H, z + side * 8, 16.4, 1, 0.3); add(wall, x + side * 8, stories * H, z, 0.3, 1, 16); }
   });
   const open = (x, z) => !houses.some(h => Math.abs(x - h.x) < 12 && Math.abs(z - h.z) < 12);

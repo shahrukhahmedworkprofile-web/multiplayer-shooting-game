@@ -40,23 +40,29 @@ export function detail(world) {
   for (let r = 10; r < half; r += 6) for (let a = 0; a < 6.28; a += 0.5) {
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (!clear(x, z)) continue;
-    add(new THREE.CircleGeometry(6, 40), water, x, 0.08, z).rotation.x = -Math.PI / 2;
+    add(new THREE.CircleGeometry(6, 40), water, x, 0.22, z).rotation.x = -Math.PI / 2;
     pond.set(x, 0, z);
     return;
   }
 }
 
-const pond = new THREE.Vector3(), mirror = new THREE.PerspectiveCamera(), look = new THREE.Vector3();
+export const pond = new THREE.Vector3();
+const mirror = new THREE.PerspectiveCamera(), look = new THREE.Vector3();
 const reflection = new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType });
 const frame = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
 const glow = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
 const size = new THREE.Vector2();
 const vertexShader = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const water = new THREE.ShaderMaterial({
-  uniforms: { map: { value: reflection.texture }, size: { value: size } },
-  vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D map; uniform vec2 size;
-    void main() { vec2 p = gl_FragCoord.xy / size; gl_FragColor = vec4(mix(vec3(0.02, 0.08, 0.1), texture2D(map, vec2(p.x, 1.0 - p.y)).rgb, 0.7), 1.0);
+  transparent: true, depthWrite: false,
+  uniforms: { map: { value: reflection.texture }, size: { value: size }, time: { value: 0 } },
+  vertexShader: 'varying vec2 at; void main() { at = (modelMatrix * vec4(position, 1.0)).xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D map; uniform vec2 size; uniform float time; varying vec2 at;
+    void main() {
+      float a = sin(at.x * 2.3 + time * 2.0) + sin(at.y * 3.1 - time * 1.6), b = sin((at.x + at.y) * 1.7 + time * 2.7);
+      vec2 p = gl_FragCoord.xy / size + vec2(a, b) * 0.006;
+      vec3 colour = mix(vec3(0.03, 0.17, 0.24), texture2D(map, vec2(p.x, 1.0 - p.y)).rgb, 0.45) + smoothstep(1.7, 2.8, a + b) * 0.3;
+      gl_FragColor = vec4(colour, 0.68);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     }`
@@ -93,6 +99,7 @@ function reflect(renderer, camera) {
 
 export function draw(renderer, world_scene, camera, map, effects) {
   renderer.getDrawingBufferSize(size);
+  water.uniforms.time.value = performance.now() / 1000;
   if (camera.position.distanceTo(pond) < 60) reflect(renderer, camera);
   if (!effects) {
     renderer.setRenderTarget(null);
