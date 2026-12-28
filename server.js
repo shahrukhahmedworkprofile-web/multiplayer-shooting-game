@@ -4,9 +4,9 @@ const engine = require('./public/js/maps/engine.js');
 const make_world = name => engine(require(`./public/js/maps/${['desert', 'snow', 'forest'].includes(name) ? name : 'town'}/layout.js`));
 const port = process.env.PORT || 3000;
 const rooms = new Map();
-const damage = { Pistol: 14, Rifle: 12, Shotgun: 9, SMG: 8, Sniper: 70 };
+const damage = { Pistol: 14, Rifle: 12, Shotgun: 9, SMG: 8, Sniper: 70, LMG: 11, Marksman: 32 };
 // magazine, reload time and fire delay: normal, then with a kit. keep in step with public/js/config.js
-const ammo_rules = { Pistol: [[7, 1100, 300], [14, 700, 220]], Rifle: [[15, 2000, 130], [25, 1400, 130]], Shotgun: [[5, 2500, 900], [9, 2500, 900]], SMG: [[35, 1700, 80], [50, 1100, 80]], Sniper: [[3, 2800, 1500], [5, 1800, 1500]] };
+const ammo_rules = { Pistol: [[7, 1100, 300], [14, 700, 220]], Rifle: [[15, 2000, 130], [25, 1400, 130]], Shotgun: [[5, 2500, 900], [9, 2500, 900]], SMG: [[35, 1700, 80], [50, 1100, 80]], Sniper: [[3, 2800, 1500], [5, 1800, 1500]], LMG: [[60, 3200, 110], [90, 2400, 110]], Marksman: [[8, 3000, 480], [12, 2000, 480]] };
 const rule = (player, gun) => ammo_rules[gun][player.kits.includes(gun) ? 1 : 0];
 
 const server = http.createServer((request, response) => {
@@ -44,9 +44,19 @@ function start_match(room, options) {
   // most items sit inside buildings, one per floor, and only a few outside
   room.items = [];
   const place = (type, x, y, z) => room.items.push({ id: room.items.length, type, x, y, z });
+  const rare_guns = ['LMG', 'Marksman'], rare_kits = ['LMGKit', 'MarksmanKit'];
   world.houses.forEach(h => {
+    const spawned_rare = new Set();
     for (let level = 0; level < h.stories + (h.roof ? 1 : 0); level++) for (const side of [-1, 1]) {
-      const type = level === 0 && side < 0 ? 'Medkit' : types[Math.floor(Math.random() * types.length)];
+      let type = level === 0 && side < 0 ? 'Medkit' : types[Math.floor(Math.random() * types.length)];
+      if (!(level === 0 && side < 0) && Math.random() < 0.12) {
+        const has_gun = rare_guns.some(g => spawned_rare.has(g));
+        const pool = [
+          ...(has_gun ? [] : rare_guns),
+          ...rare_kits.filter(k => !spawned_rare.has(k.replace('Kit', '')))
+        ];
+        if (pool.length) { type = pool[Math.floor(Math.random() * pool.length)]; spawned_rare.add(type); }
+      }
       place(type, h.x + side * 2.5, level * world.floor_height, h.z - 2);
     }
   });
@@ -77,7 +87,7 @@ function check_winner(room) {
   lobby(room);
 }
 
-function hurt(room, victim, amount, attacker, cause = 'was caught by the circle', pierce = false) {
+function hurt(room, victim, amount, attacker, cause = 'was caught by the circle', pierce = false, headshot = false) {
   if (!victim.alive) return;
   const absorbed = attacker === null || attacker === undefined || pierce ? 0 : Math.min(victim.armour, amount);
   victim.armour -= absorbed;
@@ -99,7 +109,7 @@ function hurt(room, victim, amount, attacker, cause = 'was caught by the circle'
     broadcast(room, { type: 'thrown', id: victim.id, from: { x: ride.x, z: ride.z }, x: victim.x, z: victim.z });
   }
   drop_loot(room, victim);
-  broadcast(room, { type: 'feed', text: attacker ? `${attacker.name} eliminated ${victim.name}` : `${victim.name} ${cause}` });
+  broadcast(room, { type: 'feed', text: attacker ? `${attacker.name} eliminated ${victim.name}` : `${victim.name} ${cause}`, headshot: !!headshot });
   if (attacker) { attacker.kills++; attacker.victims?.push(victim.name); }
   send(victim, { type: 'killed', by: attacker?.name, by_id: attacker?.id });
 }
@@ -165,9 +175,14 @@ function smoke(room, thrower, x, y, z) {
 }
 
 function supply_drop(room) {
-  const { x, z } = free_spot(room.world);
+  const max_r = Math.max(8, (room.radius || 100) - 12);
+  let spot = free_spot(room.world);
+  for (let tries = 0; tries < 40 && Math.hypot(spot.x, spot.z) > max_r; tries++) spot = free_spot(room.world);
+  if (Math.hypot(spot.x, spot.z) > max_r) { const a = Math.random() * 6.283, r = Math.random() * max_r * 0.7; spot = { x: Math.cos(a) * r, z: Math.sin(a) * r }; }
+  const { x, z } = spot;
+  const bonus = Math.random() < 0.5 ? 'LMG' : 'Marksman';
   broadcast(room, { type: 'drop', x, z });
-  setTimeout(() => room.playing && ['Sniper', 'SniperKit', 'Armour', 'Medkit'].forEach((type, i) => {
+  setTimeout(() => room.playing && ['Sniper', bonus, `${bonus}Kit`, 'Armour', 'Medkit'].forEach((type, i) => {
     const item = { id: room.next_item++, type, x: x + (i % 2) * 1.6, y: 0, z: z + Math.floor(i / 2) * 1.6 };
     room.items.push(item);
     broadcast(room, { type: 'added', item });
@@ -292,12 +307,12 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
       data.hits.slice(0, player.gun === 'Shotgun' ? 8 : 1).forEach(hit => {
         const id = hit?.id;
         const victim = room.players.find(p => p.id === id && p !== player);
-        const range = { Pistol: 40, SMG: 35, Rifle: 70, Sniper: 180, Shotgun: player.kits.includes('Shotgun') ? 24 : 18 }[player.gun];
+        const range = { Pistol: 40, SMG: 35, Rifle: 70, Sniper: 180, Shotgun: player.kits.includes('Shotgun') ? 24 : 18, LMG: player.kits.includes('LMG') ? 100 : 85, Marksman: player.kits.includes('Marksman') ? 145 : 125 }[player.gun];
         if (!victim || Math.hypot(victim.x - player.x, victim.z - player.z) > range + 2 || !clear(room, player, victim)) return;
         // one of the bullets has to end at the victim, with some slack for lag
         if (!ends.some(([x, , z]) => Math.hypot(x - victim.x, z - victim.z) < 3)) return;
         const scoped = player.gun === 'Sniper' && hit.head;
-        hurt(room, victim, scoped ? 90 : damage[player.gun] * (hit.head ? 2 : 1), player, undefined, scoped);
+        hurt(room, victim, scoped ? 90 : damage[player.gun] * (hit.head ? 2 : 1), player, undefined, scoped, !!hit.head);
       });
       check_winner(room);
     }

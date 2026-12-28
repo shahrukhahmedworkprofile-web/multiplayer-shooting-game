@@ -36,7 +36,7 @@ let charge = 0, marker = null, car_drivers = [], cars = [], drop = null, engine 
 const ammo = {};
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -57,7 +57,7 @@ const sun = new THREE.DirectionalLight(0xfff4d6, 1.8);
 sun.position.set(90, 130, 50);
 sun.castShadow = true;
 Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, far: 500 });
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(1024, 1024);
 sun.shadow.bias = -0.0005;
 scene.add(sun, sun.target);
 
@@ -91,7 +91,8 @@ function make_soldier(data) {
   canvas.width = 256; canvas.height = 64;
   const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas) }));
   label.scale.set(1.6, 0.4, 1);
-  hand.scale.setScalar(0.75);
+  model.scale.setScalar(1.3);
+  hand.scale.setScalar(0.95);
   group.add(model, hand, label);
   group.position.set(data.x, data.y, data.z);
   scene.add(group);
@@ -116,7 +117,12 @@ function pose(s, data, dt) {
     s.mixer.update(0);
   }
   s.model.rotation.x = stance === 2 ? Math.PI / 2 : 0;
-  s.model.position.set(0, stance === 2 ? 0.22 : 0, stance === 2 ? -0.9 : 0);
+  s.model.position.set(0, stance === 2 ? 0.28 : 0, stance === 2 ? -1.17 : 0);
+  if (data.alive && !driving && stance === 0 && !falling && data.moving && s.bones.FootL && s.bones.FootR) {
+    s.group.updateMatrixWorld(true);
+    const minFoot = Math.min(s.bones.FootL.getWorldPosition(v()).y, s.bones.FootR.getWorldPosition(v()).y);
+    s.model.position.y += Math.max(-0.8, Math.min(0.2, s.group.position.y - minFoot - 0.02));
+  }
   s.hand.visible = !!gun && data.alive;
   if (!data.alive) return;
   if (s.dance) return dance(s);
@@ -134,7 +140,7 @@ function pose(s, data, dt) {
       side.ankle = side.leg[2].getWorldPosition(v());
       side.sole = side.foot.getWorldPosition(v());
     }
-    s.model.position.set(0, -0.36 * s.squat, -0.08 * s.squat);
+    s.model.position.set(0, -0.46 * s.squat, -0.1 * s.squat);
     s.group.updateMatrixWorld(true);
     sides.forEach(({ leg, foot, ankle, sole }, i) => {
       keep(leg[0], leg[1], foot);
@@ -156,25 +162,21 @@ function pose(s, data, dt) {
     keep(parts[0], parts[1]);
     reach(...parts, target, dir(side, -0.3, 0));
   };
-  // crawl: opposite arm and leg move together
+  // crawl: only arms/hands move forward and backward
   const crawling = stance === 2 && data.moving && !data.firing, swing = crawling ? Math.sin(s.phase * 1.5) : 0;
   if (crawling) {
     ['L', 'R'].forEach((k, i) => {
-      const side = i ? -1 : 1, pull = Math.max(0, -swing * side);
+      const side = i ? -1 : 1;
       arm(k, spot(side * 0.3, 0.1, 1.05 + 0.28 * swing * side), side);
-      const leg = [b[`UpperLeg${k}`], b[`LowerLeg${k}`], b[`Ankle${k}`]], foot = b[`Foot${k}`];
-      keep(leg[0], leg[1], foot);
-      reach(...leg, leg[2].getWorldPosition(v()).add(dir(side * 0.18 * pull, 0, 0.4 * pull)), dir(side, 0, 0));
-      foot.position.copy(foot.parent.worldToLocal(leg[2].getWorldPosition(v())));
     });
     s.hand.visible = false;
     return;
   }
   if (!gun) return;
-  const two = gun === 'Rifle' || gun === 'Sniper' || (gun !== 'Pistol' && (data.firing || stance === 2)), length = guns[gun].length;
+  const two = gun !== 'SMG' && gun !== 'Pistol', length = guns[gun].length;
   const raised = two || stance === 2 || data.firing || gun === 'Pistol';
   s.hand.rotation.set(raised ? -(data.pitch || 0) : 0.35, 0, 0);
-  s.hand.position.set(-0.14, raised ? [1.33, 0.95, 0.35][stance] : [1.05, 0.75, 0.35][stance], stance === 2 ? 1.15 : raised ? 0.4 : 0.26);
+  s.hand.position.set(-0.18, raised ? [1.72, 1.24, 0.45][stance] : [1.36, 0.98, 0.45][stance], stance === 2 ? 1.48 : raised ? 0.52 : 0.34);
   s.hand.updateMatrixWorld(true);
   const toward = (x, y, z) => v(x, y, z).applyQuaternion(s.hand.getWorldQuaternion(new THREE.Quaternion()));
   const hold = (k, at, side, palm, first, second) => {
@@ -313,17 +315,19 @@ function piece(geometry, material, position) {
   scene.add(mesh);
   return mesh;
 }
+const bulletGeo = new THREE.CylinderGeometry(0.012, 0.012, 1.2, 5).rotateX(Math.PI / 2);
+const shellGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.05, 8);
 function tracer(from, end, yaw, flesh) {
   const start = v(...from), stop = v(...end), path = stop.clone().sub(start), length = path.length();
   path.normalize();
-  const bullet = piece(new THREE.CylinderGeometry(0.012, 0.012, 1.2, 5).rotateX(Math.PI / 2), streak, start);
+  const bullet = piece(bulletGeo, streak, start);
   bullet.lookAt(stop);
   const flash = [0, 1, 2].map(i => {
     const mesh = piece(spark, glow, start.clone().addScaledVector(path, i * 0.08));
     mesh.scale.setScalar(0.09 - i * 0.025);
     return mesh;
   });
-  const shell = piece(new THREE.CylinderGeometry(0.012, 0.012, 0.05, 8), brass, start.clone().addScaledVector(path, -0.4));
+  const shell = piece(shellGeo, brass, start.clone().addScaledVector(path, -0.4));
   const fling = v(-Math.cos(yaw) * 1.8, 2, Math.sin(yaw) * 1.8);
   const puffs = [0, 1, 2, 3].map(() => {
     const mesh = piece(spark, flesh ? blood : smoke, stop);
@@ -335,7 +339,7 @@ function tracer(from, end, yaw, flesh) {
   effects.push({ time: 0, meshes: [bullet, shell, ...flash, ...puffs], step: t => {
     const delta = t - done;
     done = t;
-    const travelled = t * 160;
+    const travelled = t * 380;
     bullet.position.copy(start).addScaledVector(path, Math.min(travelled, length));
     bullet.visible = travelled < length;
     flash.forEach(mesh => mesh.visible = t < 0.05);
@@ -343,12 +347,12 @@ function tracer(from, end, yaw, flesh) {
     shell.position.addScaledVector(fling, delta);
     shell.rotation.x += delta * 20;
     puffs.forEach(mesh => {
-      mesh.visible = travelled >= length && t < length / 160 + 0.35;
+      mesh.visible = travelled >= length && t < length / 380 + 0.2;
       if (!mesh.visible) return;
       mesh.position.addScaledVector(mesh.userData.drift, delta);
-      mesh.scale.setScalar(flesh ? 0.04 : 0.05 + (t - length / 160) * 0.3);
+      mesh.scale.setScalar(flesh ? 0.04 : 0.05 + (t - length / 380) * 0.3);
     });
-    return t > 0.6;
+    return t > 0.35;
   } });
 }
 function show_hit({ x, y, z, amount }) {
@@ -653,9 +657,12 @@ function on_message({ data }) {
   if (message.type === 'hit' && me) show_hit(message);
   if (message.type === 'feed') {
     deaths.push(message.text);
-    const line = $('<div>').text(message.text);
+    const text = message.headshot ? `Nice! Head Shot — ${message.text}` : message.text;
+    const line = $('<div>').text(text);
+    if (message.headshot) line.css({ fontSize: '22px', fontWeight: '700', color: '#ffd23d' });
     $('#feed').empty().append(line);
-    setTimeout(() => line.remove(), 1500);
+    clearTimeout(window.feed_timer);
+    window.feed_timer = setTimeout(() => line.remove(), message.headshot ? 2000 : 1500);
   }
   if (message.type === 'hurt' && me) {
     const angle = me.yaw - Math.atan2(message.x - me.x, message.z - me.z);
@@ -706,8 +713,25 @@ function reload(now) {
 }
 const reload_clips = {};
 let reload_source = null;
+let water_sound = null, water_loading = false, water_source = null, water_gain = null;
+function water_step(on_water, sprinting = false) {
+  if (!audio) return;
+  if (!water_loading) { water_loading = true; fetch('/assets/water-walk.mp3').then(r => r.arrayBuffer()).then(b => audio.decodeAudioData(b)).then(b => { water_sound = b; }).catch(() => {}); }
+  if (on_water && water_sound && !muted) {
+    if (!water_source) {
+      water_gain = audio.createGain(); water_gain.gain.value = 0;
+      water_source = audio.createBufferSource(); water_source.buffer = water_sound; water_source.loop = true;
+      water_source.loopStart = 0; water_source.loopEnd = Math.min(water_sound.duration, 2);
+      water_source.connect(water_gain).connect(audio.destination); water_source.start();
+    }
+    water_source.playbackRate.setTargetAtTime(sprinting ? 1.55 : 1, audio.currentTime, 0.08);
+    water_gain.gain.setTargetAtTime(0.65 * Number($('#volume').val()), audio.currentTime, 0.08);
+  } else if (water_gain) {
+    water_gain.gain.setTargetAtTime(0, audio.currentTime, 0.08);
+  }
+}
 function reload_sound(seconds) {
-  const name = seconds <= 1.1 ? 'short' : 'long';
+  const name = reload_gun === 'Marksman' ? 'marksman' : seconds <= 1.1 ? 'short' : 'long';
   reload_clips[name] ||= fetch(`/assets/reload-${name}.mp3`).then(r => r.arrayBuffer()).then(b => audio.decodeAudioData(b));
   const gun = reload_gun;
   reload_clips[name].then(buffer => {
@@ -880,14 +904,19 @@ function render(now) {
     $('#armour_fill').css('width', `${me.armour * 2}%`);
     $('#weapons').html([0, 1, 2, 3].map(i => `<div class="slot${me.owned[i] && me.owned[i] === me.gun ? ' active' : ''}"><b>${i + 1}</b>${me.owned[i] || ''}${me.kits.includes(me.owned[i]) ? '<small style="color:#d58bff">KIT</small>' : ''}</div>`).join('') + `<div class="slot"><b>F</b>Grenade ${me.bombs}</div>`);
   }
-  const scoped = !!(zooming && me?.alive && me.gun === 'Sniper');
+  const scoped = !!(zooming && me?.alive && ['Sniper', 'Rifle', 'Marksman'].includes(me.gun));
+  const is_moving = !!(me && !me.down && (keys.w || keys.a || keys.s || keys.d));
+  const on_water = !!(me?.alive && me.car == null && is_moving && world?.water?.(me.x, me.z));
+  water_step(on_water, !!me?.sprint);
   if (view) {
     const flat = Math.cos(view.pitch), forward = new THREE.Vector3(Math.sin(view.yaw) * flat, Math.sin(view.pitch), Math.cos(view.yaw) * flat);
     const body = soldiers.get(view.id ?? me.id);
     me.cam_y = body && (view.id ?? me.id) === me.id && me.alive ? body.group.position.y : (me.cam_y ?? view.y) + (view.y - (me.cam_y ?? view.y)) * (Math.abs(view.y - (me.cam_y ?? view.y)) > 4 ? 1 : Math.min(1, dt * 12));
+    const prone = (view.stance || 0) === 2;
     const eye = new THREE.Vector3(view.x, me.cam_y + heights[view.stance || 0] - 0.1, view.z);
-    const shoulder = new THREE.Vector3(-Math.cos(view.yaw), 0, Math.sin(view.yaw)).multiplyScalar(0.7);
-    const wanted = scoped ? eye.clone().addScaledVector(forward, 0.5) : eye.clone().addScaledVector(forward, -3.8).add(shoulder).setY(eye.y + 0.6 - forward.y * 3);
+    const shoulder = new THREE.Vector3(-Math.cos(view.yaw), 0, Math.sin(view.yaw)).multiplyScalar(prone ? 0.42 : 0.7);
+    const wanted = scoped ? eye.clone().addScaledVector(forward, 0.5) : prone ? eye.clone().addScaledVector(forward, -0.45).add(shoulder).setY(eye.y + 0.52 - forward.y * 0.8) : eye.clone().addScaledVector(forward, -3.8).add(shoulder).setY(eye.y + 0.6 - forward.y * 3);
+    $('#aim').css('top', prone && !scoped ? '56%' : '50%');
     let reach_to = eye.clone();
     for (let k = 1; k <= 16; k++) {
       const point = eye.clone().lerp(wanted, k / 16);

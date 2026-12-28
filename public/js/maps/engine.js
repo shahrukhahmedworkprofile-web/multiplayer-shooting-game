@@ -36,7 +36,7 @@
   const fields = layout.fields.map(([x, z]) => ({ x, z, r: 9 }));
   // extra trees in the new outer ring keep the original centre unchanged
   for (let i = 0; i < n_trees / 3; i++) { const a = rnd(0, 6.28), r = rnd(148, 166); const spot = ({ x: Math.max(-167, Math.min(167, Math.cos(a) * r * 1.2)), z: Math.max(-167, Math.min(167, Math.sin(a) * r * 1.2)), s: rnd(0.7, 1.4) }); if (open(spot.x, spot.z)) trees.push(spot); }
-  trees.forEach(t => add('trunk', t.x, 0, t.z, 0.8, 4, 0.8));
+  trees.forEach(t => add('trunk', t.x, 0, t.z, 1.5, 6, 1.5));
   rocks.forEach(r => add('rock', r.x, 0, r.z, r.s * 2, r.s * 1.5, r.s * 2));
   const hidden = (x, z) => bushes.some(b => Math.hypot(x - b.x, z - b.z) < b.s * 1.3) || fields.some(f => Math.abs(x - f.x) < f.r && Math.abs(z - f.z) < f.r);
   const grid = new Map(), cell = v => Math.floor(v / 8);
