@@ -103,7 +103,7 @@ function drop_loot(room, p) {
     if (room.world.hit(x, y + 0.4, z, 0.3, 1)) ({ x, z } = p);
     const item = { id: room.next_item++, type, x, y, z, vest: type === 'Armour' ? p.vest : undefined };
     room.items.push(item);
-    broadcast(room, { type: 'added', item });
+    broadcast(room, { type: 'added', death: true, item });
   });
 }
 

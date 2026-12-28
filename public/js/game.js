@@ -86,7 +86,7 @@ function make_soldier(data) {
   const { gear, covered, shade } = make_armour(model, bones);
   const mixer = new THREE.AnimationMixer(body), actions = {};
   for (const c of assets[index].animations) actions[c.name.split('|').pop()] = mixer.clipAction(c);
-  actions.Death.setLoop(THREE.LoopOnce); actions.Death.clampWhenFinished = true;
+  actions.Death.setLoop(THREE.LoopOnce); actions.Death.clampWhenFinished = true; actions.Death.timeScale = 0.8;
   const hand = new THREE.Group(), canvas = document.createElement('canvas');
   canvas.width = 256; canvas.height = 64;
   const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas) }));
@@ -98,7 +98,7 @@ function make_soldier(data) {
   return { mixer, actions, group, model, bones, gear, covered, shade, saved: [], hand, label, canvas, phase: 0, land: 0, air: false, last: group.position.clone() };
 }
 function pose(s, data, dt) {
-  const stance = data.stance || 0, gun = data.gun;
+  const stance = data.alive ? data.stance || 0 : 0, gun = data.gun;
   const moved = Math.hypot(data.x - s.last.x, data.z - s.last.z);
   s.last.set(data.x, data.y, data.z);
   s.saved.forEach(([b, q, p]) => { b.quaternion.copy(q); b.position.copy(p); });
@@ -108,11 +108,18 @@ function pose(s, data, dt) {
   const falling = data.y - world.ground(data.x, data.y, data.z) > 0.6;
   const name = !data.alive ? 'Death' : driving || stance === 2 || falling ? 'Idle_Neutral' : data.moving && stance === 1 ? 'Walk' : data.moving ? (data.sprint ? 'Run' : gun ? 'Run_Shoot' : 'Walk') : gun ? 'Idle_Gun_Pointing' : 'Idle_Neutral';
   if (s.clip !== name) { s.actions[s.clip]?.fadeOut(0.2); s.actions[name].reset().fadeIn(0.2).play(); s.clip = name; }
-  s.mixer.update(dt);
+  if (data.alive) s.mixer.update(dt);
+  else {
+    // follow the clock, so the fall finishes in time even on a slow device
+    s.mixer.stopAllAction();
+    s.actions.Death.reset().play().time = Math.min(s.actions.Death.getClip().duration - 0.01, (performance.now() - s.died) / 1000);
+    s.mixer.update(0);
+  }
   s.model.rotation.x = stance === 2 ? Math.PI / 2 : 0;
   s.model.position.set(0, stance === 2 ? 0.22 : 0, stance === 2 ? -0.9 : 0);
   s.hand.visible = !!gun && data.alive;
   if (!data.alive) return;
+  if (s.dance) return dance(s);
   const b = s.bones, keep = (...list) => list.forEach(o => s.saved.push([o, o.quaternion.clone(), o.position.clone()]));
   const dir = (x, y, z) => v(x, y, z).applyQuaternion(s.group.quaternion);
   const spot = (x, y, z) => s.group.localToWorld(v(x, y, z));
@@ -165,18 +172,27 @@ function pose(s, data, dt) {
   }
   if (!gun) return;
   const two = gun === 'Rifle' || gun === 'Sniper' || (gun !== 'Pistol' && (data.firing || stance === 2)), length = guns[gun].length;
-  s.hand.rotation.set(-(data.pitch || 0), 0, 0);
-  if (two || stance === 2) {
-    s.hand.position.set(-0.12, [1.33, 0.95, 0.35][stance], stance === 2 ? 1.15 : 0.38);
-    s.hand.updateMatrixWorld(true);
-    arm('R', s.hand.localToWorld(v(0, -0.09, -length * 0.15)), -0.7);
-    if (gun !== 'Pistol') arm('L', s.hand.localToWorld(v(0.02, -0.06, length * 0.22)), 0.7);
-  } else {
-    b.WristR.getWorldPosition(s.hand.position);
-    s.group.worldToLocal(s.hand.position);
-    s.hand.position.y += 0.07;
-    s.hand.position.z += length * 0.15;
-  }
+  const raised = two || stance === 2 || data.firing || gun === 'Pistol';
+  s.hand.rotation.set(raised ? -(data.pitch || 0) : 0.35, 0, 0);
+  s.hand.position.set(-0.14, raised ? [1.33, 0.95, 0.35][stance] : [1.05, 0.75, 0.35][stance], stance === 2 ? 1.15 : raised ? 0.4 : 0.26);
+  s.hand.updateMatrixWorld(true);
+  const toward = (x, y, z) => v(x, y, z).applyQuaternion(s.hand.getWorldQuaternion(new THREE.Quaternion()));
+  const hold = (k, at, side, palm, first, second) => {
+    const wrist = b[`Wrist${k}`];
+    arm(k, s.hand.localToWorld(at), side);
+    keep(wrist);
+    const fingers = ['Index', 'Middle', 'Ring', 'Pinky'].map(n => [b[`${n}1${k}`], b[`${n}2${k}`]]).filter(f => f[0] && f[1]);
+    if (!fingers.length) return;
+    point(wrist, fingers[1][0], toward(...palm));
+    for (const [root, tip] of fingers) {
+      keep(root, tip);
+      point(root, tip, toward(...first));
+      if (tip.children[0]) point(tip, tip.children[0], toward(...second));
+    }
+  };
+  // right hand on the pistol grip, left hand cupped under the front of the gun
+  hold('R', v(-0.055, -0.14, -length * 0.15 - 0.075), -0.7, [0.3, 0.55, 0.8], [0.7, 0, 0.7], [1, 0.1, -0.5]);
+  if (two) hold('L', v(0.075, -0.13, length * 0.2 - 0.04), 0.7, [-0.5, 0.55, 0.65], [-0.8, 0.5, 0.1], [-0.2, 1, 0]);
 }
 function sit(s, keep, dir, spot) {
   const b = s.bones;
@@ -201,7 +217,9 @@ function update_soldier(data, dt) {
   let s = soldiers.get(data.id);
   if (!s) soldiers.set(data.id, s = make_soldier(data));
   if (data.alive) s.died = 0; else s.died ||= performance.now();
-  s.group.visible = data.alive || performance.now() - s.died < 3000;
+  s.group.visible = data.alive || performance.now() - s.died < 2600;
+  if (data.alive && s.bled) stain(s, false);
+  if (!data.alive && !s.bled) bleed(s);
   s.label.visible = data.alive;
   const k = data.id === me.id ? 1 : Math.min(1, dt * 15), p = s.group.position;
   p.x += (data.x - p.x) * k; p.z += (data.z - p.z) * k;
@@ -574,7 +592,10 @@ function on_message({ data }) {
     if (message.down) { me.stance = 2; jump_at = 0; }
     if (message.car === null) me.drive_speed = 0;
   }
-  if (message.type === 'added') add_item(message.item);
+  if (message.type === 'added') {
+    add_item(message.item);
+    if (message.death) items.get(message.item.id).show_at = performance.now() + 2600;
+  }
   if (message.type === 'picked') {
     if (message.id === me?.id && message.swapped && !message.swapped.endsWith('Kit')) { me.owned = me.owned.map(g => g === me.gun ? message.swapped : g); me.gun = message.swapped; }
     const got = items.get(message.item_id);
@@ -614,6 +635,14 @@ function on_message({ data }) {
     watch_id = message.by_id;
     $('#aim').prop('hidden', true);
     $('#banner').prop('hidden', false).text(message.by ? `You were killed by ${message.by}. Watching live players only.` : 'You were eliminated. Watching live players only.');
+  }
+  if (message.type === 'over' && !message.shown) {
+    for (const p of snapshot) p.alive = p.id === message.winner_id;
+    if (me) me.alive = me.dancing = me.id === message.winner_id;
+    const winner = soldiers.get(message.winner_id);
+    if (winner) winner.dance = performance.now();
+    const match = socket;
+    return void setTimeout(() => { if (socket === match) on_message({ data: JSON.stringify({ ...message, shown: true }) }); }, 2800);
   }
   if (message.type === 'over') {
     const my_id = me?.id, my_kills = message.kills[my_id] ?? 0;
@@ -736,7 +765,7 @@ function move(dt, now) {
   if (now - last_send < 50) return;
   last_send = now;
   send({ type: 'move', seq: me.seq, x: me.x, y: me.y, z: me.z, stance: me.stance, angle: me.yaw, pitch: me.pitch, gun: me.gun, moving, sprint: me.sprint, ready: !!jump_at });
-  items.forEach(item => { if (Math.hypot(item.x - me.x, item.z - me.z) < 1.3 && Math.abs(item.y - me.y) < 1) send({ type: 'pick', item_id: item.id }); });
+  items.forEach(item => { if (!(item.show_at > now) && Math.hypot(item.x - me.x, item.z - me.z) < 1.3 && Math.abs(item.y - me.y) < 1) send({ type: 'pick', item_id: item.id }); });
 }
 function needs_swap({ type, x, y, z }) {
   if (Math.hypot(x - me.x, z - me.z) >= 1.6 || Math.abs(y - me.y) >= 1) return false;
@@ -794,7 +823,8 @@ function render(now) {
   last_time = now;
   let view = null;
   if (me) {
-    if (me.alive) { move(dt, now); view = me; }
+    if (me.alive) { if (!me.dancing) move(dt, now); view = me; }
+    else if (performance.now() - (soldiers.get(me.id)?.died || 0) < 2600) view = me;
     else {
       const target = snapshot.find(p => p.id === watch_id && p.alive && !p.bot) || snapshot.find(p => p.alive && !p.bot);
       if (target) { watch_id = target.id; view = { ...target, yaw: target.angle || 0, pitch: target.pitch || 0 }; }
@@ -853,7 +883,7 @@ function render(now) {
   sun.position.set(90, 130, 50).add(sun.target.position);
   zone.scale.set(radius, 1, radius);
   items.forEach(item => item.group.position.y = item.y + 0.55 + Math.sin(now / 350 + item.id) * 0.12);
-  items.forEach(item => { const far = camera.position.distanceTo(item.group.position); item.group.visible = far < 80; item.label.visible = far < 18; });
+  items.forEach(item => { const far = camera.position.distanceTo(item.group.position); item.group.visible = far < 80 && !(item.show_at > performance.now()); item.label.visible = far < 18; });
   effects = effects.filter(effect => {
     if (!effect.step(effect.time += dt)) return true;
     effect.meshes.forEach(mesh => { scene.remove(mesh); dispose(mesh); });
@@ -1012,5 +1042,71 @@ setInterval(() => {
     ring.scale.setScalar(1 + age * 3);
     ring.material.opacity = Math.max(0, 0.7 * (1 - age));
     if (age >= 1) { scene.remove(ring); ring.geometry.dispose(); ring.material.dispose(); ripples.splice(i, 1); }
+  }
+}, 33);
+
+function dance(s) {
+  const t = (performance.now() - s.dance) / 1000, b = s.bones, beat = Math.sin(t * 9);
+  s.hand.visible = false;
+  s.model.position.set(beat * 0.08, Math.abs(beat) * 0.18, 0);
+  s.model.rotation.set(0, Math.sin(t * 4.5) * 0.7, beat * 0.08);
+  s.group.updateMatrixWorld(true);
+  for (const [k, side] of [['L', 1], ['R', -1]]) {
+    const parts = [b[`UpperArm${k}`], b[`LowerArm${k}`], b[`Wrist${k}`]];
+    s.saved.push(...parts.slice(0, 2).map(o => [o, o.quaternion.clone(), o.position.clone()]));
+    reach(...parts, s.model.localToWorld(v(side * 0.55, 1.75 + beat * side * 0.3, 0.15)), v(side, -0.3, 0).applyQuaternion(s.group.quaternion));
+  }
+}
+
+// blood: a burst from the chest, a pool on the floor and a red stain over the body
+const drop_shape = new THREE.SphereGeometry(0.045, 6, 5), bleeds = [];
+function stain(s, on) {
+  s.bled = on;
+  s.model.traverse(o => {
+    if (!o.isMesh) return;
+    if (on) {
+      o.userData.clean = o.material;
+      o.userData.stained = o.material = o.material.clone();
+    } else if (o.userData.clean) {
+      o.material = o.userData.clean;
+      o.userData.stained.dispose();
+      o.userData.clean = null;
+    }
+  });
+}
+function bleed(s) {
+  stain(s, true);
+  const at = s.group.position, red = new THREE.MeshBasicMaterial({ color: 0xb00000, transparent: true });
+  const pool = new THREE.Mesh(new THREE.CircleGeometry(1, 28), new THREE.MeshBasicMaterial({ color: 0x7c0000, transparent: true, depthWrite: false }));
+  pool.rotation.x = -Math.PI / 2;
+  pool.position.set(at.x, at.y + 0.09, at.z);
+  const drops = Array.from({ length: 70 }, () => {
+    const drop = new THREE.Mesh(drop_shape, red);
+    drop.position.set(at.x, at.y + 1.25, at.z);
+    drop.speed = new THREE.Vector3((Math.random() - 0.5) * 3.5, 1 + Math.random() * 3, (Math.random() - 0.5) * 3.5);
+    scene.add(drop);
+    return drop;
+  });
+  scene.add(pool);
+  bleeds.push({ s, pool, drops, red, floor: at.y + 0.1, age: 0, last: performance.now() });
+}
+setInterval(() => {
+  for (let i = bleeds.length - 1; i >= 0; i--) {
+    const fx = bleeds[i], now = performance.now(), dt = Math.min(0.1, (now - fx.last) / 1000);
+    fx.last = now;
+    fx.age += dt;
+    for (const drop of fx.drops) {
+      if (drop.position.y <= fx.floor) continue;
+      drop.speed.y -= 11 * dt;
+      drop.position.addScaledVector(drop.speed, dt);
+      if (drop.position.y < fx.floor) drop.position.y = fx.floor;
+    }
+    fx.pool.scale.setScalar(0.1 + Math.min(1, Math.max(0, fx.age - 0.5) / 1.8) * 1.1);
+    fx.pool.material.opacity = fx.red.opacity = 0.85 * Math.min(1, Math.max(0, 3.2 - fx.age) / 0.6);
+    if (fx.s.bled) fx.s.model.traverse(o => o.userData.stained?.color.lerp(new THREE.Color(0x6a0000), dt * 0.9));
+    if (fx.age < 3.2) continue;
+    scene.remove(fx.pool, ...fx.drops);
+    fx.pool.geometry.dispose(); fx.pool.material.dispose(); fx.red.dispose();
+    bleeds.splice(i, 1);
   }
 }, 33);
