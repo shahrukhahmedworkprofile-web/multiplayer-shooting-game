@@ -21,7 +21,7 @@ const server = http.createServer((request, response) => {
 
 const send = (player, data) => player.socket.readyState === 1 && player.socket.send(JSON.stringify(data));
 const broadcast = (room, data) => room.players.forEach(p => send(p, data));
-const lobby = room => { const people = room.players.filter(p => !p.bot); people.forEach(p => send(p, { type: 'lobby', code: room.code, playing: room.playing, is_host: people[0] === p, names: people.map(o => o.name) })); };
+const lobby = room => { const people = room.players.filter(p => !p.bot); people.forEach(p => send(p, { type: 'lobby', code: room.code, playing: room.playing, is_host: people[0] === p, names: people.map(o => o.name), my_id: p.id, members: people.map(o => ({ id: o.id, name: o.name, ready: !!o.is_ready })) })); };
 
 const levels = { easy: [0.2, 1200, 1100, 6], normal: [0.35, 700, 600, 9], hard: [0.55, 350, 350, 11] };
 function free_spot(world) {
@@ -31,6 +31,7 @@ function free_spot(world) {
 }
 
 function start_match(room, options) {
+  room.players.forEach(p => p.is_ready = false);
   const world = room.world = make_world(options.map);
   room.level = options.bots === 'none' ? null : levels[options.bots] || levels.normal;
   room.playing = true;
@@ -88,7 +89,15 @@ function hurt(room, victim, amount, attacker, cause = 'was caught by the circle'
   victim.health = 0;
   victim.alive = false;
   victim.down = 0;
+  const ride = room.cars.find(c => c.id === victim.car);
   leave_car(room, victim);
+  if (ride) {
+    // throw the body clear of the car, to the first free spot beside it
+    const open = [1.6, -1.6, 0.8, -0.8, 3.14, 0].map(turn => ({ x: ride.x + Math.sin(ride.angle + turn) * 3.8, z: ride.z + Math.cos(ride.angle + turn) * 3.8 }))
+      .find(at => !room.world.hit(at.x, 0.4, at.z, 0.4, 1) && !room.world.in_car(ride, at.x, at.z, 0.4));
+    Object.assign(victim, open || { x: victim.x, z: victim.z }, { y: 0 });
+    broadcast(room, { type: 'thrown', id: victim.id, from: { x: ride.x, z: ride.z }, x: victim.x, z: victim.z });
+  }
   drop_loot(room, victim);
   broadcast(room, { type: 'feed', text: attacker ? `${attacker.name} eliminated ${victim.name}` : `${victim.name} ${cause}` });
   if (attacker) { attacker.kills++; attacker.victims?.push(victim.name); }
@@ -241,7 +250,11 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
     }
     if (!room) return;
     if (data.type === 'avatar' && !room.playing && [0, 1, 2, 3, 4, 5, 6].includes(data.avatar)) player.avatar = data.avatar;
-    if (data.type === 'start' && !room.playing && room.players[0] === player && room.players.length >= 1) start_match(room, data);
+    if (data.type === 'start' && !room.playing && room.players[0] === player && room.players.every(p => p.bot || p.is_ready)) start_match(room, data);
+    if (data.type === 'ready' && !room.playing) {
+      player.is_ready = !!data.ready;
+      return lobby(room);
+    }
     if (!room.playing || !player.alive) return;
     if (data.type === 'stand') player.down = 0;
     if (data.type === 'reload' && ammo_rules[data.gun]) player.reloading = { gun: data.gun, until: Date.now() + rule(player, data.gun)[1] * 0.8 };

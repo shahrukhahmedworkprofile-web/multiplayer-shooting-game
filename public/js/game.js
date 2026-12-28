@@ -216,14 +216,38 @@ function sit(s, keep, dir, spot) {
 function update_soldier(data, dt) {
   let s = soldiers.get(data.id);
   if (!s) soldiers.set(data.id, s = make_soldier(data));
-  if (data.alive) s.died = 0; else s.died ||= performance.now();
+  if (data.alive) { s.died = 0; s.thrown = null; s.falling = false; s.drop_speed = 0; }
+  else if (!s.died) {
+    // still in the air or in a car: get to the ground before the death animation starts
+    const p = s.group.position;
+    if (s.thrown) {
+      const { from, x, z, start } = s.thrown, k = Math.min(1, (performance.now() - start) / 700);
+      p.set(from.x + (x - from.x) * k, Math.sin(k * Math.PI) * 2 + (1 - k), from.z + (z - from.z) * k);
+      if (k >= 1) { p.y = 0; s.thrown = null; }
+    } else {
+      s.drop_speed = (s.drop_speed || 0) + 18 * dt;
+      p.y = Math.max(world.ground(p.x, p.y, p.z), p.y - s.drop_speed * dt);
+    }
+    s.falling = !!s.thrown || p.y - world.ground(p.x, p.y, p.z) > 0.1;
+    if (data.id === me.id) Object.assign(me, { x: p.x, y: p.y, z: p.z, car: null });
+    if (s.falling) {
+      s.group.visible = true;
+      s.label.visible = s.hand.visible = false;
+      s.model.rotation.set(s.thrown ? (performance.now() - s.thrown.start) / 110 : -0.35, 0, 0);
+      s.model.position.set(0, 0, 0);
+      return;
+    }
+    s.died = performance.now();
+  }
   s.group.visible = data.alive || performance.now() - s.died < 2600;
   if (data.alive && s.bled) stain(s, false);
   if (!data.alive && !s.bled) bleed(s);
   s.label.visible = data.alive;
   const k = data.id === me.id ? 1 : Math.min(1, dt * 15), p = s.group.position;
+  if (!data.alive) data = { ...data, x: p.x, y: p.y, z: p.z, car: null };
   p.x += (data.x - p.x) * k; p.z += (data.z - p.z) * k;
-  if (data.id === me.id) {
+  if (!data.alive) p.y = data.y;
+  else if (data.id === me.id) {
     const change = data.y - (s.prev_y ?? data.y), grounded = data.y - world.ground(data.x, data.y, data.z) < 0.05;
     if (grounded && Math.abs(change) <= 0.5) s.step = Math.max(-0.7, Math.min(0.7, (s.step || 0) - change));
     s.step = (s.step || 0) * Math.exp(-dt * 11);
@@ -541,10 +565,11 @@ function on_message({ data }) {
   if (message.type === 'lobby') {
     $('#join').hide();
     $('#pick_player,#preview').toggle(!me);
-    $('#roster').text(`Group ${message.code} (${message.names.length}): ${message.names.join(', ')}`);
+    $('#roster').text(`Group code: ${message.code}`);
+    show_squad(message);
     $('#copy_button').show();
     $('#options').prop('hidden', !message.is_host);
-    $('#start_button').prop('hidden', !message.is_host).prop('disabled', message.playing || message.names.length < 1);
+    $('#start_button').prop('hidden', !message.is_host).prop('disabled', message.playing || !message.members.every(m => m.ready));
     if (!me) $('#message').text(result_text || (message.playing ? 'Match in progress. You join the next one.' : 'Ready. The host starts the match. Pick the map and bot level.'));
   }
   if (message.type === 'start') {
@@ -592,9 +617,16 @@ function on_message({ data }) {
     if (message.down) { me.stance = 2; jump_at = 0; }
     if (message.car === null) me.drive_speed = 0;
   }
+  if (message.type === 'thrown') {
+    const body = soldiers.get(message.id);
+    if (body) body.thrown = { from: message.from, x: message.x, z: message.z, start: performance.now() };
+  }
   if (message.type === 'added') {
     add_item(message.item);
-    if (message.death) items.get(message.item.id).show_at = performance.now() + 2600;
+    if (message.death) {
+      const near = snapshot.find(p => Math.hypot(p.x - message.item.x, p.z - message.item.z) < 2.5);
+      items.get(message.item.id).show_at = performance.now() + 2700 + Math.sqrt(Math.max(0, (near?.y || 0) - message.item.y) / 9) * 1000;
+    }
   }
   if (message.type === 'picked') {
     if (message.id === me?.id && message.swapped && !message.swapped.endsWith('Kit')) { me.owned = me.owned.map(g => g === me.gun ? message.swapped : g); me.gun = message.swapped; }
@@ -641,8 +673,8 @@ function on_message({ data }) {
     if (me) me.alive = me.dancing = me.id === message.winner_id;
     const winner = soldiers.get(message.winner_id);
     if (winner) winner.dance = performance.now();
-    const match = socket;
-    return void setTimeout(() => { if (socket === match) on_message({ data: JSON.stringify({ ...message, shown: true }) }); }, 2800);
+    const match = socket, height = Math.max(0, ...snapshot.filter(p => !p.alive && soldiers.has(p.id) && !soldiers.get(p.id).died).map(p => p.y));
+    return void setTimeout(() => { if (socket === match) on_message({ data: JSON.stringify({ ...message, shown: true }) }); }, 2800 + Math.sqrt(height / 9) * 1000);
   }
   if (message.type === 'over') {
     const my_id = me?.id, my_kills = message.kills[my_id] ?? 0;
@@ -824,7 +856,7 @@ function render(now) {
   let view = null;
   if (me) {
     if (me.alive) { if (!me.dancing) move(dt, now); view = me; }
-    else if (performance.now() - (soldiers.get(me.id)?.died || 0) < 2600) view = me;
+    else if (soldiers.get(me.id)?.falling || performance.now() - (soldiers.get(me.id)?.died || 0) < 2600) view = me;
     else {
       const target = snapshot.find(p => p.id === watch_id && p.alive && !p.bot) || snapshot.find(p => p.alive && !p.bot);
       if (target) { watch_id = target.id; view = { ...target, yaw: target.angle || 0, pitch: target.pitch || 0 }; }
@@ -935,7 +967,7 @@ function join(code, create) {
   socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
   socket.onopen = () => send({ type: 'join', name, avatar, code, create });
   socket.onmessage = on_message;
-  socket.onclose = () => { me = null; $('#join,#pick_player,#preview').show(); show_menu('Disconnected from server'); };
+  socket.onclose = () => { me = null; $('#join,#pick_player,#preview').show(); $('#squad').prop('hidden', true); show_menu('Disconnected from server'); };
 }
 $('#join_button').prop('disabled', false).on('click', () => join($('#room_code').val().trim().toUpperCase()));
 $('#create_button').on('click', () => join(Math.random().toString(36).slice(2, 8).toUpperCase(), true));
@@ -1110,3 +1142,21 @@ setInterval(() => {
     bleeds.splice(i, 1);
   }
 }, 33);
+
+let im_ready = false;
+function show_squad({ members, my_id, playing }) {
+  im_ready = !!members.find(m => m.id === my_id)?.ready;
+  $('#squad').prop('hidden', false);
+  $('#squad h3').text(`Joined the group (${members.length})`);
+  $('#squad ul').empty().append(members.map(m => $('<li>').toggleClass('ready', m.ready)
+    .append($('<i>'), $('<span>').text(m.id === my_id ? `${m.name} (you)` : m.name), $('<small>').text(m.ready ? 'Ready' : 'Not ready'))));
+  $('#ready_button').toggleClass('ready', im_ready).text(im_ready ? 'Ready ✓ (press to cancel)' : 'Ready').prop('disabled', playing);
+}
+$('#ready_button').on('click', function () { this.blur(); send({ type: 'ready', ready: !im_ready }); });
+// the box sits beside the form, only while the form is showing
+setInterval(() => {
+  const form = $('#menu')[0].getBoundingClientRect(), box = $('#squad');
+  const show = !!form.width && !box.prop('hidden');
+  document.body.classList.toggle('grouped', show);
+  box.css({ visibility: show ? 'visible' : 'hidden', left: Math.max(6, Math.min(form.right + 12, innerWidth - box.outerWidth() - 6)), top: Math.max(56, form.top) });
+}, 100);

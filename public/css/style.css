@@ -47,3 +47,11 @@ body.over #menu{left:50%!important;top:55%!important;transform:translate(-50%,-5
 body.over #mykills{right:auto;box-sizing:border-box}
 #drawer{padding:0;width:min(300px,80vw)}#guide{height:100%;overflow-y:auto;box-sizing:border-box;padding:20px 20px 48px;overscroll-behavior:contain;touch-action:pan-y}
 #outside{display:none;position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse,#ff00001f 30%,#c8000080 100%)}
+
+#squad{position:fixed;z-index:4;width:230px;max-height:70vh;overflow:auto;box-sizing:border-box;padding:12px;background:#0b1322f0;color:#fff;border:2px solid #ffffff33;border-radius:14px}
+#squad[hidden]{display:none}#squad h3{margin:0 0 8px;font-size:15px}#squad ul{list-style:none;margin:0 0 10px;padding:0}
+#squad li{display:flex;align-items:center;gap:8px;padding:6px 8px;margin:3px 0;background:#ffffff0d;border-radius:8px;font-size:14px}#squad li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#squad small{color:#9fb4d0}
+#squad i{width:12px;height:12px;border-radius:50%;background:#ff3b3b;box-shadow:0 0 6px #ff3b3b}#squad li.ready i{background:#35e06a;box-shadow:0 0 10px #35e06a;animation:blink .8s infinite alternate}@keyframes blink{to{opacity:.25}}
+#ready_button{width:100%;margin:0;padding:11px;font-weight:700;background:#1f9d4d;color:#fff}#ready_button.ready{background:#2a3b58}
+body.grouped #preview{display:none!important}
+@media (max-width:1000px){#squad{width:170px;padding:8px}#squad small{display:none}}
