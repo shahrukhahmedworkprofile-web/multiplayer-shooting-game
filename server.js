@@ -4,9 +4,9 @@ const engine = require('./public/js/maps/engine.js');
 const make_world = name => engine(require(`./public/js/maps/${['desert', 'snow', 'forest'].includes(name) ? name : 'town'}/layout.js`));
 const port = process.env.PORT || 3000;
 const rooms = new Map();
-const damage = { Pistol: 14, Rifle: 12, Shotgun: 9, SMG: 8, Sniper: 70, LMG: 11, Marksman: 32 };
+const damage = { Pistol: 14, Rifle: 12, Shotgun: 9, SMG: 8, Sniper: 70, M16: 11, LMG: 32 };
 // magazine, reload time and fire delay: normal, then with a kit. keep in step with public/js/config.js
-const ammo_rules = { Pistol: [[7, 1100, 300], [14, 700, 220]], Rifle: [[15, 2000, 130], [25, 1400, 130]], Shotgun: [[5, 2500, 900], [9, 2500, 900]], SMG: [[35, 1700, 80], [50, 1100, 80]], Sniper: [[3, 2800, 1500], [5, 1800, 1500]], LMG: [[60, 3200, 110], [90, 2400, 110]], Marksman: [[8, 3000, 480], [12, 2000, 480]] };
+const ammo_rules = { Pistol: [[7, 1100, 300], [14, 700, 220]], Rifle: [[15, 2000, 130], [25, 1400, 130]], Shotgun: [[5, 2500, 900], [9, 2500, 900]], SMG: [[35, 1700, 80], [50, 1100, 80]], Sniper: [[3, 2800, 1500], [5, 1800, 1500]], M16: [[60, 3200, 110], [90, 2400, 110]], LMG: [[8, 3000, 480], [12, 2000, 480]] };
 const rule = (player, gun) => ammo_rules[gun][player.kits.includes(gun) ? 1 : 0];
 
 const server = http.createServer((request, response) => {
@@ -44,7 +44,7 @@ function start_match(room, options) {
   // most items sit inside buildings, one per floor, and only a few outside
   room.items = [];
   const place = (type, x, y, z) => room.items.push({ id: room.items.length, type, x, y, z });
-  const rare_guns = ['LMG', 'Marksman'], rare_kits = ['LMGKit', 'MarksmanKit'];
+  const rare_guns = ['M16', 'LMG'], rare_kits = ['M16Kit', 'LMGKit'];
   world.houses.forEach(h => {
     const spawned_rare = new Set();
     for (let level = 0; level < h.stories + (h.roof ? 1 : 0); level++) for (const side of [-1, 1]) {
@@ -61,7 +61,7 @@ function start_match(room, options) {
     }
   });
   [...types, 'Medkit', 'Medkit', 'Rifle', 'SMG', 'Armour', ...(room.level ? ['Pistol', 'SMG', 'Rifle', 'Shotgun', 'Pistol', 'SMG', 'Rifle', 'Pistol', 'SMG', 'Rifle', 'Shotgun', 'SMG', 'Rifle', 'Pistol'] : [])].forEach(type => room.items.push({ id: room.items.length, type, y: 0, ...free_spot(world) }));
-  room.players.forEach(p => Object.assign(p, free_spot(world), { down: 0, seq: 0, used: {}, reloading: null, health: 100, alive: true, kills: 0, victims: [], y: 0, stance: 0, car: null, gun: null, owned: [], kits: [], armour: 0, bombs: 0, meds: 0, peak: 0, moved: Date.now(), fired: 0 }));
+  room.players.forEach(p => Object.assign(p, free_spot(world), { spectator: false, down: 0, seq: 0, used: {}, reloading: null, health: 100, alive: true, kills: 0, victims: [], y: 0, stance: 0, car: null, gun: null, owned: [], kits: [], armour: 0, bombs: 0, meds: 0, peak: 0, moved: Date.now(), fired: 0 }));
   room.grace = Date.now() + 15000;
   // park cars clear of walls, trees, items, players and each other
   room.cars = [];
@@ -74,15 +74,15 @@ function start_match(room, options) {
   room.next_drop = Date.now() + 45000;
   Object.assign(room, { phase: 1, shrinking: false, clock: 30, target: 160 });
   room.players.filter(p => p.bot).forEach(p => Object.assign(p, { angle: 0, goal: null, target: null, skip: new Set() }));
-  room.players.forEach(p => send(p, { type: 'start', id: p.id, x: p.x, z: p.z, items: room.items, cars: room.cars, map: world.name }));
+  room.players.forEach(p => send(p, { type: 'start', token: p.token, id: p.id, x: p.x, z: p.z, items: room.items, cars: room.cars, map: world.name }));
 }
 
 function check_winner(room) {
-  const alive = room.players.filter(p => p.alive);
-  if (!room.playing || (room.players.length === 1 ? alive.length : alive.length > 1 && alive.some(p => !p.bot))) return;
+  const field = room.players.filter(p => !p.spectator), alive = field.filter(p => p.alive);
+  if (!room.playing || (field.length === 1 ? alive.length : alive.length > 1 && alive.some(p => !p.bot))) return;
   room.playing = false;
-  const scores = room.players.map(p => `${p.name} ${p.kills || 0}`).join(', ');
-  broadcast(room, { type: 'over', scores, victims: Object.fromEntries(room.players.map(p => [p.id, p.victims || []])), kills: Object.fromEntries(room.players.map(p => [p.id, p.kills || 0])), board: room.players.map(p => [p.name, p.kills || 0]).sort((a, b) => b[1] - a[1]), winner_id: alive[0]?.id, winner: alive.length === 1 ? alive[0].name : 'none, all players were eliminated' });
+  const scores = field.map(p => `${p.name} ${p.kills || 0}`).join(', ');
+  broadcast(room, { type: 'over', scores, victims: Object.fromEntries(field.map(p => [p.id, p.victims || []])), kills: Object.fromEntries(field.map(p => [p.id, p.kills || 0])), board: field.map(p => [p.name, p.kills || 0]).sort((a, b) => b[1] - a[1]), winner_id: alive[0]?.id, winner: alive.length === 1 ? alive[0].name : 'none, all players were eliminated' });
   room.players = room.players.filter(p => !p.bot);
   lobby(room);
 }
@@ -109,7 +109,7 @@ function hurt(room, victim, amount, attacker, cause = 'was caught by the circle'
     broadcast(room, { type: 'thrown', id: victim.id, from: { x: ride.x, z: ride.z }, x: victim.x, z: victim.z });
   }
   drop_loot(room, victim);
-  broadcast(room, { type: 'feed', text: attacker ? `${attacker.name} eliminated ${victim.name}` : `${victim.name} ${cause}`, headshot: !!headshot });
+  broadcast(room, { type: 'feed', killer: attacker?.name, victim: victim.name, text: attacker ? `${attacker.name} ${headshot ? 'head shot' : 'killed'} ${victim.name}` : `${victim.name} ${cause}`, headshot: !!headshot });
   if (attacker) { attacker.kills++; attacker.victims?.push(victim.name); }
   send(victim, { type: 'killed', by: attacker?.name, by_id: attacker?.id });
 }
@@ -180,7 +180,7 @@ function supply_drop(room) {
   for (let tries = 0; tries < 40 && Math.hypot(spot.x, spot.z) > max_r; tries++) spot = free_spot(room.world);
   if (Math.hypot(spot.x, spot.z) > max_r) { const a = Math.random() * 6.283, r = Math.random() * max_r * 0.7; spot = { x: Math.cos(a) * r, z: Math.sin(a) * r }; }
   const { x, z } = spot;
-  const bonus = Math.random() < 0.5 ? 'LMG' : 'Marksman';
+  const bonus = Math.random() < 0.5 ? 'M16' : 'LMG';
   broadcast(room, { type: 'drop', x, z });
   setTimeout(() => room.playing && ['Sniper', bonus, `${bonus}Kit`, 'Armour', 'Medkit'].forEach((type, i) => {
     const item = { id: room.next_item++, type, x: x + (i % 2) * 1.6, y: 0, z: z + Math.floor(i / 2) * 1.6 };
@@ -246,7 +246,7 @@ function pick(room, player, data) {
 }
 let next_id = 1;
 new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
-  const player = { id: next_id++, socket, alive: false };
+  let player = { id: next_id++, socket, alive: false, token: require('crypto').randomUUID() };
   let room = null;
   socket.on('message', raw => {
     let data;
@@ -261,11 +261,23 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
       player.avatar = [0, 1, 2, 3, 4, 5, 6].includes(data.avatar) ? data.avatar : 0;
       if (room.players.filter(p => !p.bot).length >= 20) return (room = null);
       room.players.push(player);
-      return lobby(room);
+      lobby(room);
+      if (room.playing) {
+        Object.assign(player, { spectator: true, alive: false });
+        send(player, { type: 'start', spectator: true, id: player.id, x: 0, z: 0, items: room.items, cars: room.cars, map: room.world.name });
+      }
+      return;
+    }
+    if (data.type === 'rejoin' && !room) {
+      const found = rooms.get(String(data.code)), old = found?.playing && found.players.find(p => p.token === data.token && p.away);
+      if (!old) return send(player, { type: 'error', text: 'The match can no longer be rejoined' });
+      player = old; room = found;
+      Object.assign(player, { socket, away: 0, seq: 0, used: {}, reloading: null });
+      return send(player, { type: 'start', token: player.token, id: player.id, x: player.x, y: player.y, z: player.z, items: room.items, cars: room.cars, map: room.world.name });
     }
     if (!room) return;
     if (data.type === 'avatar' && !room.playing && [0, 1, 2, 3, 4, 5, 6].includes(data.avatar)) player.avatar = data.avatar;
-    if (data.type === 'start' && !room.playing && room.players[0] === player && room.players.every(p => p.bot || p.is_ready)) start_match(room, data);
+    if (data.type === 'start' && !room.playing && room.players[0] === player) start_match(room, data);
     if (data.type === 'ready' && !room.playing) {
       player.is_ready = !!data.ready;
       return lobby(room);
@@ -297,20 +309,22 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
       if (player.owned.includes(data.gun)) player.gun = data.gun;
       if (!player.gun) return;
       const [mag, , delay] = rule(player, player.gun);
-      if (Date.now() - player.fired < delay * 0.5) return;
+      // allow a short burst (shots often arrive bunched), while keeping the average fire rate limited
+      const clock = Math.max(player.fired || 0, Date.now() - delay * 3);
+      if (clock > Date.now()) return;
       if (player.reloading?.gun === player.gun && Date.now() >= player.reloading.until) { player.used[player.gun] = 0; player.reloading = null; }
       if ((player.used[player.gun] || 0) >= mag) return;
       player.used[player.gun] = (player.used[player.gun] || 0) + 1;
       const ends = Array.isArray(data.ends) ? data.ends.slice(0, 8).filter(e => Array.isArray(e) && e.every(Number.isFinite)) : [];
-      player.fired = Date.now();
+      player.fired = clock + delay * 0.85;
       broadcast(room, { type: 'shot', id: player.id, gun: player.gun, flesh: data.hits.length > 0, ends });
       data.hits.slice(0, player.gun === 'Shotgun' ? 8 : 1).forEach(hit => {
         const id = hit?.id;
         const victim = room.players.find(p => p.id === id && p !== player);
-        const range = { Pistol: 40, SMG: 35, Rifle: 70, Sniper: 180, Shotgun: player.kits.includes('Shotgun') ? 24 : 18, LMG: player.kits.includes('LMG') ? 100 : 85, Marksman: player.kits.includes('Marksman') ? 145 : 125 }[player.gun];
+        const range = { Pistol: 40, SMG: 35, Rifle: 70, Sniper: 180, Shotgun: player.kits.includes('Shotgun') ? 24 : 18, M16: player.kits.includes('M16') ? 100 : 85, LMG: player.kits.includes('LMG') ? 145 : 125 }[player.gun];
         if (!victim || Math.hypot(victim.x - player.x, victim.z - player.z) > range + 2 || !clear(room, player, victim)) return;
         // one of the bullets has to end at the victim, with some slack for lag
-        if (!ends.some(([x, , z]) => Math.hypot(x - victim.x, z - victim.z) < 3)) return;
+        if (!ends.some(([x, , z]) => Math.hypot(x - victim.x, z - victim.z) < 2.2)) return;
         const scoped = player.gun === 'Sniper' && hit.head;
         hurt(room, victim, scoped ? 90 : damage[player.gun] * (hit.head ? 2 : 1), player, undefined, scoped, !!hit.head);
       });
@@ -338,7 +352,21 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
     if (data.type === 'pick') pick(room, player, data);
   });
   socket.on('close', () => {
-    if (!room) return;
+    if (!room || player.socket !== socket) return;
+    // someone who drops out of a running match has 30 seconds to come back
+    if (room.playing && player.alive) {
+      const gone = player, left = room, since = Date.now();
+      gone.away = since;
+      const car = left.cars.find(c => c.id === gone.car);
+      if (car) car.driver = null, gone.car = null;
+      return void setTimeout(() => {
+        if (gone.away !== since || !left.players.includes(gone)) return;
+        left.players.splice(left.players.indexOf(gone), 1);
+        if (!left.players.some(p => !p.bot)) return rooms.delete(left.code);
+        check_winner(left);
+        lobby(left);
+      }, 30000);
+    }
     const car = room.playing && room.cars.find(c => c.id === player.car);
     if (car) car.driver = null;
     room.players.splice(room.players.indexOf(player), 1);
@@ -362,7 +390,7 @@ setInterval(() => rooms.forEach(room => {
   if (now > room.next_drop) { room.next_drop = now + 60000; supply_drop(room); }
   room.players.forEach(p => { if (p.bot && p.alive) bot_think(room, p, now); });
   room.players.forEach(p => { if (Math.hypot(p.x, p.z) > room.radius) hurt(room, p, 0.1 * room.phase, null); });
-  broadcast(room, { type: 'snapshot', radius: room.radius, cars: room.cars, zone: `${room.shrinking ? 'Zone shrinking' : 'Next shrink in'} ${Math.max(0, Math.ceil(room.clock))}s`, players: room.players.map(({ socket, ...p }) => p) });
+  broadcast(room, { type: 'snapshot', radius: room.radius, cars: room.cars, zone: `${room.shrinking ? 'Zone shrinking' : 'Next shrink in'} ${Math.max(0, Math.ceil(room.clock))}s`, players: room.players.filter(p => !p.spectator).map(({ socket, ...p }) => p) });
   check_winner(room);
 }), 50);
 

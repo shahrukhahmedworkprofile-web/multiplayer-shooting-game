@@ -10,7 +10,7 @@ import { dress } from './outfits.js';
 import { v, point, reach } from './ik.js';
 import { build } from './maps/build.js';
 let world = window.make_world('town');
-const cast = [['soldier', 'Soldier'], ['medic', 'Medic'], ['thug', 'Thug'], ['office', 'Office guy'], ['badgirl', 'Bad girl'], ['goodgirl', 'Good girl'], ['builder', 'Builder']];
+const cast = [['soldier', 'Soldier'], ['medic', 'Medic'], ['thug', 'Thug'], ['office', 'Office guy'], ['badgirl', 'Rebel'], ['goodgirl', 'Ranger'], ['builder', 'Builder']];
 const loader = new GLTFLoader();
 const assets = await Promise.all(cast.map(([file]) => loader.loadAsync(`/assets/chars/${file}.glb`)));
 function make_body(index) {
@@ -39,7 +39,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'hi
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 document.body.prepend(renderer.domElement);
 scene.fog = new THREE.Fog(0xcfe3ef, 90, 330);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -157,10 +157,10 @@ function pose(s, data, dt) {
     point(b.Chest, b.Neck, dir(0, 0.35, 1));
     point(b.Neck, b.Head, dir(0, 1, 0.5));
   }
-  const arm = (k, target, side) => {
+  const arm = (k, target, side, drop = -0.3) => {
     const parts = [b[`UpperArm${k}`], b[`LowerArm${k}`], b[`Wrist${k}`]];
     keep(parts[0], parts[1]);
-    reach(...parts, target, dir(side, -0.3, 0));
+    reach(...parts, target, dir(side, drop, drop < -1 ? -0.4 : 0));
   };
   // crawl: only arms/hands move forward and backward
   const crawling = stance === 2 && data.moving && !data.firing, swing = crawling ? Math.sin(s.phase * 1.5) : 0;
@@ -177,11 +177,16 @@ function pose(s, data, dt) {
   const raised = two || stance === 2 || data.firing || gun === 'Pistol';
   s.hand.rotation.set(raised ? -(data.pitch || 0) : 0.35, 0, 0);
   s.hand.position.set(-0.18, raised ? [1.72, 1.24, 0.45][stance] : [1.36, 0.98, 0.45][stance], stance === 2 ? 1.48 : raised ? 0.52 : 0.34);
+  const walking = data.moving && !data.firing && stance !== 2, stride = walking ? s.phase : 0;
+  s.hand.position.x += Math.sin(stride) * 0.025;
+  s.hand.position.y += Math.abs(Math.sin(stride)) * 0.035;
+  s.hand.rotation.z = Math.sin(stride) * 0.05;
+  s.hand.rotation.y = walking ? 0.1 : 0;
   s.hand.updateMatrixWorld(true);
   const toward = (x, y, z) => v(x, y, z).applyQuaternion(s.hand.getWorldQuaternion(new THREE.Quaternion()));
   const hold = (k, at, side, palm, first, second) => {
     const wrist = b[`Wrist${k}`];
-    arm(k, s.hand.localToWorld(at), side);
+    arm(k, s.hand.localToWorld(at), side, walking && k === 'R' ? -1.6 : -0.3);
     keep(wrist);
     const fingers = ['Index', 'Middle', 'Ring', 'Pinky'].map(n => [b[`${n}1${k}`], b[`${n}2${k}`]]).filter(f => f[0] && f[1]);
     if (!fingers.length) return;
@@ -217,7 +222,11 @@ function sit(s, keep, dir, spot) {
 }
 function update_soldier(data, dt) {
   let s = soldiers.get(data.id);
-  if (!s) soldiers.set(data.id, s = make_soldier(data));
+  if (!s) {
+    soldiers.set(data.id, s = make_soldier(data));
+    // a late spectator must not see old deaths replayed
+    if (me.spectator && !data.alive) Object.assign(s, { died: -1e9, bled: true });
+  }
   if (data.alive) { s.died = 0; s.thrown = null; s.falling = false; s.drop_speed = 0; }
   else if (!s.died) {
     // still in the air or in a car: get to the ground before the death animation starts
@@ -263,6 +272,7 @@ function update_soldier(data, dt) {
     cars[data.car].position.set(p.x, 0, p.z);
   }
   s.shade.color.setHex(vest_colors[data.vest || 0]);
+  s.shade.userData.accent?.color.setHex(vest_colors[data.vest || 0]).multiplyScalar(0.75);
   s.gear.forEach(g => g.visible = data.armour > 0);
   s.covered.forEach(g => g.visible = !(data.armour > 0));
   if (s.gun !== data.gun) {
@@ -270,12 +280,24 @@ function update_soldier(data, dt) {
     if (data.gun) make_gun(data.gun, s.hand);
     s.gun = data.gun;
   }
+  if (data.id !== me.id) {
+    const p = s.group.position, away = camera.position.distanceTo(p);
+    body_area.center.set(p.x, p.y + 1, p.z);
+    if (away > 22 && !view_area.intersectsSphere(body_area)) return void (s.group.visible = false);
+    s.small ||= s.model.children.length && (() => { const list = []; s.model.traverse(o => o.userData.torso !== undefined && list.push(o)); return list; })();
+    if ((away > 30) !== !!s.far) { s.far = away > 30; s.small.forEach(o => o.layers.set(s.far ? 1 : 0)); }
+    s.wait = (s.wait || 0) + dt;
+    if (data.alive && away > 40 && (frame_number + data.id) % 3) return;
+    dt = s.wait;
+    s.wait = 0;
+  }
   pose(s, { ...data, firing: data.id === me.id ? mouse_down || zooming : performance.now() - (s.fired || 0) < 900 }, dt);
   s.label.visible = data.alive && data.id !== me.id && Math.hypot(data.x - me.x, data.z - me.z) < 14 && !world.hidden(data.x, data.z);
   s.label.position.y = [2.55, 2.0, 1.15][data.stance || 0];
   const health = Math.ceil(data.health);
-  if (s.health === health) return;
-  s.health = health;
+  const bars = `${health}:${data.armour}`;
+  if (s.health === bars) return;
+  s.health = bars;
   const ctx = s.canvas.getContext('2d');
   ctx.clearRect(0, 0, 256, 64);
   ctx.font = 'bold 28px system-ui';
@@ -286,6 +308,7 @@ function update_soldier(data, dt) {
   ctx.fillRect(46, 38, 164, 20);
   ctx.fillStyle = health > 40 ? '#48d66a' : '#ff4a3d';
   ctx.fillRect(49, 41, 158 * health / 100, 14);
+  if (data.armour > 0) { ctx.fillStyle = '#4db8ff'; ctx.fillRect(49, 57, 158 * Math.min(1, data.armour / 50), 7); }
   s.label.material.map.needsUpdate = true;
 }
 
@@ -317,7 +340,9 @@ function piece(geometry, material, position) {
 }
 const bulletGeo = new THREE.CylinderGeometry(0.012, 0.012, 1.2, 5).rotateX(Math.PI / 2);
 const shellGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.05, 8);
+bulletGeo.userData.shared = shellGeo.userData.shared = true;
 function tracer(from, end, yaw, flesh) {
+  spark.userData.shared = true;
   const start = v(...from), stop = v(...end), path = stop.clone().sub(start), length = path.length();
   path.normalize();
   const bullet = piece(bulletGeo, streak, start);
@@ -339,7 +364,7 @@ function tracer(from, end, yaw, flesh) {
   effects.push({ time: 0, meshes: [bullet, shell, ...flash, ...puffs], step: t => {
     const delta = t - done;
     done = t;
-    const travelled = t * 380;
+    const travelled = t * (length > 90 ? 1200 : 380);
     bullet.position.copy(start).addScaledVector(path, Math.min(travelled, length));
     bullet.visible = travelled < length;
     flash.forEach(mesh => mesh.visible = t < 0.05);
@@ -524,7 +549,7 @@ function billow({ x, y, z }) {
 // free what belongs only to this object. character meshes are shared and stay
 const dispose = root => root.traverse(o => {
   if (o.isSprite) { o.material.map?.dispose(); o.material.dispose(); }
-  else if (o.isMesh && !o.isSkinnedMesh) o.geometry.dispose();
+  else if (o.isMesh && !o.isSkinnedMesh && !o.geometry.userData.shared) o.geometry.dispose();
 });
 function remove_soldier(s) {
   dispose(s.group);
@@ -573,10 +598,15 @@ function on_message({ data }) {
     show_squad(message);
     $('#copy_button').show();
     $('#options').prop('hidden', !message.is_host);
-    $('#start_button').prop('hidden', !message.is_host).prop('disabled', message.playing || !message.members.every(m => m.ready));
+    $('#start_button').prop('hidden', !message.is_host).prop('disabled', message.playing);
     if (!me) $('#message').text(result_text || (message.playing ? 'Match in progress. You join the next one.' : 'Ready. The host starts the match. Pick the map and bot level.'));
   }
+  if (message.type === 'error') resume = null;
+  if (message.type === 'over') { if (message.shown) record(message); else resume = null; }
   if (message.type === 'start') {
+    resume = { code: new URLSearchParams(location.search).get('room'), token: message.token };
+    tries = 0;
+    if (message.y) setTimeout(() => me && (me.y = message.y));
     if (message.map !== world.name) { world = window.make_world(message.map); build_map(); }
     soldiers.forEach(remove_soldier);
     soldiers.clear();
@@ -588,6 +618,7 @@ function on_message({ data }) {
     deaths = [];
     drop = null;
     me = { id: message.id, x: message.x, y: 0, z: message.z, vy: 0, stance: 0, yaw: Math.atan2(-message.x, -message.z), pitch: 0, health: 100, gun: null, owned: [], armour: 0, bombs: 0, meds: 0, kits: [], stamina: 100, alive: true, kills: 0, car: null, drive_speed: 0, seq: 0, down: false };
+    if (message.spectator) Object.assign(me, { spectator: true, alive: false });
     snapshot = [];
     blips.clear();
     started_cars.clear();
@@ -603,6 +634,7 @@ function on_message({ data }) {
     $('#aim').prop('hidden', false);
     $('#hud,#kits,#meds,#score,#zone,#map').show();
     $('#banner').prop('hidden', true);
+    if (message.spectator) { $('#hud,#kits,#meds').hide(); $('#aim').prop('hidden', true); }
   }
   if (message.type === 'snapshot' && me) {
     snapshot = message.players;
@@ -654,15 +686,20 @@ function on_message({ data }) {
   if (message.type === 'bomb') explode(message);
   if (message.type === 'drop' && me) show_drop(message);
   if (message.type === 'error') $('#message').text(message.text);
-  if (message.type === 'hit' && me) show_hit(message);
+  if (message.type === 'hit' && me) { show_hit(message); if ($('#hit_sound').prop('checked')) play_sound(0.2, 1300); }
   if (message.type === 'feed') {
     deaths.push(message.text);
-    const text = message.headshot ? `Nice! Head Shot — ${message.text}` : message.text;
-    const line = $('<div>').text(text);
-    if (message.headshot) line.css({ fontSize: '22px', fontWeight: '700', color: '#ffd23d' });
+    const line = $('<div>').addClass('kill_card').toggleClass('headshot', !!message.headshot);
+    if (message.killer) line.append($('<b>').text(message.killer), $('<span>').text(message.headshot ? '🎯 head shot' : '⚔ killed'), $('<em>').text(message.victim));
+    else line.text(message.text);
     $('#feed').empty().append(line);
     clearTimeout(window.feed_timer);
-    window.feed_timer = setTimeout(() => line.remove(), message.headshot ? 2000 : 1500);
+    window.feed_timer = setTimeout(() => line.remove(), message.headshot ? 2500 : 2000);
+    if (message.headshot) {
+      $('#praise').text('Nice! Head Shot!').show();
+      clearTimeout(window.praise_timer);
+      window.praise_timer = setTimeout(() => $('#praise').hide(), 2000);
+    }
   }
   if (message.type === 'hurt' && me) {
     const angle = me.yaw - Math.atan2(message.x - me.x, message.z - me.z);
@@ -721,7 +758,7 @@ function water_step(on_water, sprinting = false) {
     if (!water_source) {
       water_gain = audio.createGain(); water_gain.gain.value = 0;
       water_source = audio.createBufferSource(); water_source.buffer = water_sound; water_source.loop = true;
-      water_source.loopStart = 0; water_source.loopEnd = Math.min(water_sound.duration, 2);
+      water_source.loopStart = 0.05; water_source.loopEnd = water_sound.duration - 0.05;
       water_source.connect(water_gain).connect(audio.destination); water_source.start();
     }
     water_source.playbackRate.setTargetAtTime(sprinting ? 1.55 : 1, audio.currentTime, 0.08);
@@ -731,7 +768,7 @@ function water_step(on_water, sprinting = false) {
   }
 }
 function reload_sound(seconds) {
-  const name = reload_gun === 'Marksman' ? 'marksman' : seconds <= 1.1 ? 'short' : 'long';
+  const name = reload_gun === 'M16' ? 'marksman' : seconds <= 1.1 ? 'short' : 'long';
   reload_clips[name] ||= fetch(`/assets/reload-${name}.mp3`).then(r => r.arrayBuffer()).then(b => audio.decodeAudioData(b));
   const gun = reload_gun;
   reload_clips[name].then(buffer => {
@@ -752,10 +789,10 @@ function shoot(now) {
   if ( now - last_shot < gun.delay || reload_gun === me.gun) return;
   if (ammo[me.gun] === 0) return reload(now);
   ammo[me.gun] = (ammo[me.gun] ?? gun.mag) - 1;
-  last_shot = now;
+  last_shot = now - last_shot < gun.delay * 2 ? last_shot + gun.delay : now;
   const aim = camera.getWorldDirection(new THREE.Vector3()), eye = camera.position;
   const muzzle = [me.x + Math.sin(me.yaw) * 0.6, me.y + heights[me.stance] - 0.4, me.z + Math.cos(me.yaw) * 0.6];
-  const spread = (gun.spread + bloom) * (zooming ? 0.15 : 1) * (me.stance ? 0.6 : 1);
+  const spread = me.gun === 'Sniper' && zooming ? 0 : (gun.spread + bloom) * (zooming ? 0.15 : 1) * (me.stance ? 0.6 : 1);
   const hits = [], ends = [];
   const solid = car_data().filter(c => !world.in_car(c, me.x, me.z));
   for (let i = 0; i < gun.pellets; i++) {
@@ -768,9 +805,13 @@ function shoot(now) {
     for (let distance = eye.distanceTo(new THREE.Vector3(...muzzle)); distance < gun.range && !victim; distance += 0.2) {
       target.copy(eye).addScaledVector(direction, distance);
       if (target.y < 0 || world.hit(target.x, target.y, target.z, 0, 0.01) || world.car_at(solid, target.x, target.y, target.z, 0, 1.15)) break;
-      victim = snapshot.find(p => p.id !== me.id && p.alive && Math.hypot(p.x - target.x, p.z - target.z) < (p.stance === 2 ? 0.8 : 0.45) && target.y > p.y + (p.car === null ? 0 : 1) && target.y < p.y + heights[p.stance]);
+      victim = snapshot.find(p => {
+        if (p.id === me.id || !p.alive) return false;
+        const at = soldiers.get(p.id)?.group.position || p;
+        return Math.hypot(at.x - target.x, at.z - target.z) < (p.stance === 2 ? 0.8 : 0.45) && target.y > at.y + (p.car === null ? 0 : 1) && target.y < at.y + heights[p.stance];
+      });
     }
-    if (victim) hits.push({ id: victim.id, head: target.y > victim.y + heights[victim.stance] - 0.35 });
+    if (victim) hits.push({ id: victim.id, head: target.y > (soldiers.get(victim.id)?.group.position.y ?? victim.y) + heights[victim.stance] - 0.35 });
     ends.push(target.toArray().map(v => Math.round(v * 10) / 10));
     tracer(muzzle, ends[i], me.yaw, !!victim);
   }
@@ -874,12 +915,27 @@ function draw_map() {
     ctx.fill();
   });
 }
+const view_area = new THREE.Frustum(), view_matrix = new THREE.Matrix4(), body_area = new THREE.Sphere(new THREE.Vector3(), 2);
+let max_ratio = 1, frame_number = 0, slowness = 16, scale_checked = 0, weapons_html = '';
+// lower the resolution when frames are slow, and raise it again when there is room
+function keep_slots(html) { if (html !== weapons_html) $('#weapons').html(weapons_html = html); }
+function keep_smooth(now) {
+  slowness += (Math.min(100, now - last_time) - slowness) * 0.05;
+  if (now - scale_checked < 2000) return;
+  scale_checked = now;
+  const ratio = renderer.getPixelRatio(), next = slowness > 24 ? Math.max(0.6, ratio - 0.15) : slowness < 18 ? Math.min(max_ratio, ratio + 0.1) : ratio;
+  if (next !== ratio) renderer.setPixelRatio(next);
+}
 function render(now) {
-  const dt = Math.min(0.05, (now - last_time) / 1000);
+  keep_smooth(now);
+  frame_number++;
+  view_area.setFromProjectionMatrix(view_matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  // up to 0.1s of game time per frame, so slow devices don't go into slow motion
+  const dt = Math.min(0.1, (now - last_time) / 1000);
   last_time = now;
   let view = null;
   if (me) {
-    if (me.alive) { if (!me.dancing) move(dt, now); view = me; }
+    if (me.alive) { if (!me.dancing) for (let step = Math.ceil(dt / 0.034), i = 0; i < step; i++) move(dt / step, now); view = me; }
     else if (soldiers.get(me.id)?.falling || performance.now() - (soldiers.get(me.id)?.died || 0) < 2600) view = me;
     else {
       const target = snapshot.find(p => p.id === watch_id && p.alive && !p.bot) || snapshot.find(p => p.alive && !p.bot);
@@ -902,11 +958,14 @@ function render(now) {
     $('#stamina div').css('width', `${me.stamina}%`);
     $('#fill').css('width', `${me.health}%`);
     $('#armour_fill').css('width', `${me.armour * 2}%`);
-    $('#weapons').html([0, 1, 2, 3].map(i => `<div class="slot${me.owned[i] && me.owned[i] === me.gun ? ' active' : ''}"><b>${i + 1}</b>${me.owned[i] || ''}${me.kits.includes(me.owned[i]) ? '<small style="color:#d58bff">KIT</small>' : ''}</div>`).join('') + `<div class="slot"><b>F</b>Grenade ${me.bombs}</div>`);
+    keep_slots([0, 1, 2, 3].map(i => `<div class="slot${me.owned[i] && me.owned[i] === me.gun ? ' active' : ''}"><b>${i + 1}</b>${me.owned[i] || ''}${me.kits.includes(me.owned[i]) ? '<small style="color:#d58bff">KIT</small>' : ''}</div>`).join('') + `<div class="slot"><b>F</b>Grenade ${me.bombs}</div>`);
   }
-  const scoped = !!(zooming && me?.alive && ['Sniper', 'Rifle', 'Marksman'].includes(me.gun));
+  if (me?.spectator && view && view !== me) Object.assign(me, { x: view.x, z: view.z, yaw: view.yaw });
+  const own_death = me && soldiers.get(me.id)?.died;
+  $('#spectator_note').toggle(!!me && !me.alive && (!!me.spectator || (!!own_death && performance.now() - own_death > 2600)));
+  const scoped = !!(zooming && me?.alive && ['Sniper', 'Rifle', 'LMG'].includes(me.gun));
   const is_moving = !!(me && !me.down && (keys.w || keys.a || keys.s || keys.d));
-  const on_water = !!(me?.alive && me.car == null && is_moving && world?.water?.(me.x, me.z));
+  const on_water = !!(me?.alive && me.car == null && is_moving && me.y <= 0.3 && Math.hypot(me.x - pond.x, me.z - pond.z) <= 6);
   water_step(on_water, !!me?.sprint);
   if (view) {
     const flat = Math.cos(view.pitch), forward = new THREE.Vector3(Math.sin(view.yaw) * flat, Math.sin(view.pitch), Math.cos(view.yaw) * flat);
@@ -944,7 +1003,7 @@ function render(now) {
   sun.position.set(90, 130, 50).add(sun.target.position);
   zone.scale.set(radius, 1, radius);
   items.forEach(item => item.group.position.y = item.y + 0.55 + Math.sin(now / 350 + item.id) * 0.12);
-  items.forEach(item => { const far = camera.position.distanceTo(item.group.position); item.group.visible = far < 80 && !(item.show_at > performance.now()); item.label.visible = far < 18; });
+  items.forEach(item => { const far = camera.position.distanceTo(item.group.position); if (!item.flat) item.group.traverse(o => o.castShadow = false), item.flat = true; item.group.visible = far < 45 && !(item.show_at > performance.now()); item.label.visible = far < 18; });
   effects = effects.filter(effect => {
     if (!effect.step(effect.time += dt)) return true;
     effect.meshes.forEach(mesh => { scene.remove(mesh); dispose(mesh); });
@@ -996,7 +1055,21 @@ function join(code, create) {
   socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
   socket.onopen = () => send({ type: 'join', name, avatar, code, create });
   socket.onmessage = on_message;
-  socket.onclose = () => { me = null; $('#join,#pick_player,#preview').show(); $('#squad').prop('hidden', true); show_menu('Disconnected from server'); };
+  resume = null;
+  socket.onclose = lost;
+}
+let resume = null, tries = 0;
+function lost() {
+  if (me && resume && tries++ < 10) {
+    $('#score').text('Connection lost. Rejoining...');
+    return void setTimeout(() => {
+      socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+      socket.onopen = () => send({ type: 'rejoin', ...resume });
+      socket.onmessage = on_message;
+      socket.onclose = lost;
+    }, 2000);
+  }
+  { me = null; $('#join,#pick_player,#preview').show(); $('#squad').prop('hidden', true); show_menu('Disconnected from server'); }
 }
 $('#join_button').prop('disabled', false).on('click', () => join($('#room_code').val().trim().toUpperCase()));
 $('#create_button').on('click', () => join(Math.random().toString(36).slice(2, 8).toUpperCase(), true));
@@ -1081,7 +1154,7 @@ function wade(s, data) {
   scene.add(ring);
   ripples.push({ ring, born: performance.now() });
   const far = Math.hypot(p.x - me.x, p.z - me.z);
-  if (far < 20) splash(0.6 * (1 - far / 20), side_of(p.x, p.z));
+  if (far < 20 && data.id !== me.id) splash(0.6 * (1 - far / 20), side_of(p.x, p.z));
 }
 function splash(volume, pan) {
   if (muted || !audio) return;
@@ -1189,3 +1262,51 @@ setInterval(() => {
   document.body.classList.toggle('grouped', show);
   box.css({ visibility: show ? 'visible' : 'hidden', left: Math.max(6, Math.min(form.right + 12, innerWidth - box.outerWidth() - 6)), top: Math.max(56, form.top) });
 }, 100);
+
+// settings are remembered in this browser
+const saved = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
+const keep_value = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} };
+function apply_quality(level) {
+  max_ratio = { low: 0.6, medium: 0.85, high: 1 }[level];
+  renderer.setPixelRatio(Math.min(devicePixelRatio, max_ratio));
+  sun.castShadow = level !== 'low';
+  $('#fx').prop('checked', level === 'high');
+}
+$('#quality').val(saved('quality', 'medium')).on('change', function () { keep_value('quality', this.value); apply_quality(this.value); this.blur(); });
+apply_quality($('#quality').val());
+$('#cross_colour').val(saved('cross', '#ffffff')).on('input', function () { keep_value('cross', this.value); aim_style(); });
+$('#cross_shape').val(saved('shape', '+')).on('change', function () { keep_value('shape', this.value); aim_style(); this.blur(); });
+function aim_style() {
+  const aim = document.querySelector('#aim'), mark = $('#cross_shape').val();
+  aim.childNodes[0].nodeValue = mark;
+  $('#cross_css').text(`#aim { color: ${$('#cross_colour').val()} }`);
+}
+$('head').append('<style id="cross_css"></style>');
+aim_style();
+$('#hit_sound').prop('checked', saved('hit_sound', true)).on('change', function () { keep_value('hit_sound', this.checked); });
+
+function watch_next(step) {
+  const live = snapshot.filter(p => p.alive && !p.bot);
+  if (!me || me.alive || !live.length) return;
+  watch_id = live[(live.findIndex(p => p.id === watch_id) + step + live.length) % live.length].id;
+}
+$('#watch_back').on('click', () => watch_next(-1));
+$('#watch_on').on('click', () => watch_next(1));
+addEventListener('keydown', e => { if (e.code === 'ArrowLeft') watch_next(-1); if (e.code === 'ArrowRight') watch_next(1); });
+setInterval(() => $('#spectate').prop('hidden', !me || me.alive || snapshot.filter(p => p.alive && !p.bot).length < 2), 250);
+
+function show_stats() {
+  const s = saved('stats', { matches: 0, wins: 0, kills: 0, best: 0 });
+  $('#my_stats').text(`Matches ${s.matches} · Wins ${s.wins} · Kills ${s.kills} · Best match ${s.best}`);
+}
+function record(message) {
+  if (!me || me.spectator) return;
+  const s = saved('stats', { matches: 0, wins: 0, kills: 0, best: 0 }), kills = message.kills[me.id] || 0;
+  s.matches++;
+  s.wins += message.winner_id === me.id ? 1 : 0;
+  s.kills += kills;
+  s.best = Math.max(s.best, kills);
+  keep_value('stats', s);
+  show_stats();
+}
+show_stats();

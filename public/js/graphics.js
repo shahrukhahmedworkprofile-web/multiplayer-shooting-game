@@ -48,7 +48,8 @@ export function detail(world) {
 
 export const pond = new THREE.Vector3();
 const mirror = new THREE.PerspectiveCamera(), look = new THREE.Vector3();
-const reflection = new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType });
+const reflection = new THREE.WebGLRenderTarget(256, 256, { type: THREE.HalfFloatType });
+let reflected = 0;
 const frame = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
 const glow = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
 const size = new THREE.Vector2();
@@ -100,7 +101,7 @@ function reflect(renderer, camera) {
 export function draw(renderer, world_scene, camera, map, effects) {
   renderer.getDrawingBufferSize(size);
   water.uniforms.time.value = performance.now() / 1000;
-  if (camera.position.distanceTo(pond) < 60) reflect(renderer, camera);
+  if (camera.position.distanceTo(pond) < 35 && reflected++ % 3 === 0) reflect(renderer, camera);
   if (!effects) {
     renderer.setRenderTarget(null);
     return renderer.render(world_scene, camera);

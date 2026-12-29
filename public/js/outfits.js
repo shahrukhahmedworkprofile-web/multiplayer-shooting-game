@@ -50,6 +50,7 @@ export function dress(index, body, bones) {
 
   const wear = (mesh, bone, torso) => {
     mesh.userData.torso = torso;
+    mesh.castShadow = false;
     body.add(body.worldToLocal(mesh.position) && mesh);
     mesh.scale.divide(body.scale);
     mesh.updateMatrixWorld(true);

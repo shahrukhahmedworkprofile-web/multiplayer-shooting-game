@@ -55,3 +55,12 @@ body.over #mykills{right:auto;box-sizing:border-box}
 #ready_button{width:100%;margin:0;padding:11px;font-weight:700;background:#1f9d4d;color:#fff}#ready_button.ready{background:#2a3b58}
 body.grouped #preview{display:none!important}
 @media (max-width:1000px){#squad{width:170px;padding:8px}#squad small{display:none}}
+
+#spectate{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);display:flex;gap:10px;z-index:5}#spectate[hidden]{display:none}
+
+#praise,#spectator_note{display:none;position:fixed;left:50%;transform:translateX(-50%);pointer-events:none;text-align:center;font-weight:700;text-shadow:0 0 6px #000}
+#praise{top:21%;font-size:22px;color:#ffd23d;white-space:nowrap}
+#spectator_note{top:50%;width:90%;transform:translate(-50%,-50%);font-size:44px;color:#ff2b2b}
+.kill_card{display:flex;gap:10px;align-items:center;border-left:4px solid #e8b33a;border-right:4px solid #e8b33a}
+.kill_card b{color:#6ab8ff}.kill_card em{color:#ff7a6a;font-style:normal;font-weight:700}
+.kill_card.headshot{font-size:18px;background:linear-gradient(90deg,#7a0d0dcc,#2a0505cc,#7a0d0dcc);border-color:#ff2b2b}
