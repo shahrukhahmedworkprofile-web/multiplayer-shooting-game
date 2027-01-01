@@ -26,7 +26,7 @@ const lobby = room => { const people = room.players.filter(p => !p.bot); people.
 const levels = { easy: [0.2, 1200, 1100, 6], normal: [0.35, 700, 600, 9], hard: [0.55, 350, 350, 11] };
 function free_spot(world) {
   let x, z;
-  do { x = Math.random() * 320 - 160; z = Math.random() * 320 - 160;   } while (world.hit(x, 0, z, 1.2, 2) || world.houses.some(h => Math.abs(x - h.x) < 10 && Math.abs(z - h.z) < 10));
+  do { x = Math.random() * 320 - 160; z = Math.random() * 320 - 160;   } while (world.river_gap(x, z) < 10 || world.bridges.some(b => Math.abs(x - b.x) < 6 && Math.abs(z - b.z) < 14) || world.hit(x, 0, z, 1.2, 2) || world.houses.some(h => Math.abs(x - h.x) < 10 && Math.abs(z - h.z) < 10));
   return { x, z };
 }
 
@@ -35,6 +35,10 @@ function start_match(room, options) {
   const world = room.world = make_world(options.map);
   room.level = options.bots === 'none' ? null : levels[options.bots] || levels.normal;
   room.playing = true;
+  room.began = Date.now();
+  room.match = (room.match || 0) + 1;
+  room.storm = room.match % 2 === 0; // every second match is a storm
+  room.hard = options.bots === 'hard';
   const names = ['Arif','Maya','Leo','Nadia','Omar','Sofia','Rayan','Zara','Ethan','Priya','Lucas','Hana','Imran','Elena','Kai','Tania','Marco','Aisha','Noah','Ivy'].sort(() => Math.random() - 0.5);
   room.players = room.players.filter(p => !p.bot);
   for (let i = 1; room.level && room.players.length < 20; i++) room.players.push({ id: next_id++, bot: true, name: names[i - 1], avatar: i % 7, socket: { send() {} } });
@@ -71,10 +75,14 @@ function start_match(room, options) {
     while (world.car_walls(car) || room.cars.some(c => world.car_touches(car, c)) || [...room.items, ...room.players].some(o => world.in_car(car, o.x, o.z, 0.6)));
     room.cars.push(car);
   }
+  if (room.hard) for (let i = 0; i < 4; i++) room.items.push({ id: room.items.length, type: 'Sniper', y: 0, ...free_spot(world) });
   room.next_drop = Date.now() + 45000;
+  room.items.forEach(rate);
+  // exactly four lightning strikes in a storm, spread over the first three minutes
+  room.thunder = room.storm ? [0, 1, 2, 3].map(i => Date.now() + 20000 + i * 40000 + Math.random() * 25000) : [];
   Object.assign(room, { phase: 1, shrinking: false, clock: 30, target: 160 });
-  room.players.filter(p => p.bot).forEach(p => Object.assign(p, { angle: 0, goal: null, target: null, skip: new Set() }));
-  room.players.forEach(p => send(p, { type: 'start', token: p.token, id: p.id, x: p.x, z: p.z, items: room.items, cars: room.cars, map: world.name }));
+  room.players.filter(p => p.bot).forEach(p => Object.assign(p, { angle: 0, goal: null, target: null, skip: new Set(), route: null, post: null, stuck: 0 }));
+  room.players.forEach(p => send(p, { type: 'start', passed: (Date.now() - room.began) / 1000, storm: room.storm, broken: broken(room.world), token: p.token, id: p.id, x: p.x, z: p.z, items: room.items, cars: room.cars, map: world.name }));
 }
 
 function check_winner(room) {
@@ -132,6 +140,12 @@ function place(player, spot) {
   send(player, { type: 'correct', seq: player.seq, x: player.x, y: player.y, z: player.z, car: player.car, down: !!player.down });
 }
 
+// no flying: a player can rise at most one jump above what they stand on
+function climbable(room, player, data) {
+  const y = Math.max(-1.7, Math.min(200, Number(data.y) || 0));
+  return y > player.y && y > room.world.ground(data.x, player.y + 0.6, data.z) + 2.2 ? player.y : y;
+}
+
 const doors = [[-1.9, 0], [1.9, 0], [0, -2.7], [0, 2.7], [-1.9, -1.6], [1.9, -1.6], [-1.9, 1.6], [1.9, 1.6]];
 // puts the player next to the car. returns false when there is no room to get out
 function leave_car(room, player) {
@@ -184,9 +198,36 @@ function supply_drop(room) {
   broadcast(room, { type: 'drop', x, z });
   setTimeout(() => room.playing && ['Sniper', bonus, `${bonus}Kit`, 'Armour', 'Medkit'].forEach((type, i) => {
     const item = { id: room.next_item++, type, x: x + (i % 2) * 1.6, y: 0, z: z + Math.floor(i / 2) * 1.6 };
+    if (type !== 'Medkit' && type !== 'Armour') item.rarity = damage[type] ? 2 : undefined;
     room.items.push(item);
     broadcast(room, { type: 'added', item });
   }), 6000);
+}
+
+// guns come as common, rare (+10% damage) or gold (+25%)
+function rate(item) {
+  const roll = Math.random();
+  if (damage[item.type] && item.rarity === undefined) item.rarity = roll > 0.92 ? 2 : roll > 0.7 ? 1 : 0;
+}
+const boost = (player, gun) => [1, 1.1, 1.25][player.rarity?.[gun] || 0];
+
+function shatter(room, x, y, z, reach) {
+  room.world.glass.forEach((g, i) => {
+    if (g.broken || Math.hypot(x - g.x, z - g.z) > reach || y < g.y - reach / 3 || y > g.y + g.h + reach / 3) return;
+    g.broken = true;
+    broadcast(room, { type: 'glass', index: i });
+  });
+}
+const broken = world => world.glass.flatMap((g, i) => g.broken ? [i] : []);
+
+// hidden enemies are not sent, so a modified browser cannot draw them through walls
+function visible_to(room, viewer, p) {
+  if (p === viewer || !viewer.alive || !p.alive || p.car !== null && p.car !== undefined) return true;
+  if (Math.hypot(p.x - viewer.x, p.z - viewer.z) < 40 || Date.now() - (p.fired || 0) < 3000) return true;
+  const seen = (viewer.seen_until ||= {});
+  if (seen[p.id] > Date.now()) return true;
+  if ((room.tick_count + p.id) % 5 === 0 && clear(room, viewer, p)) seen[p.id] = Date.now() + 1500;
+  return seen[p.id] > Date.now();
 }
 
 // line of sight from a to b, blocked by walls and by cars
@@ -227,6 +268,7 @@ function pick(room, player, data) {
         }
         player.kits.push(gun);
       } else {
+        if (!player.owned.includes(item.type)) (player.rarity ||= {})[item.type] = item.rarity || 0;
         if (player.owned.includes(item.type)) return;
         if (player.owned.length >= 4) {
           if (!data.swap) return;
@@ -239,7 +281,7 @@ function pick(room, player, data) {
       room.items.splice(room.items.indexOf(item), 1);
       broadcast(room, { type: 'picked', item_id: item.id, id: player.id, item_type: item.type, swapped: dropped && item.type });
       if (dropped) {
-        const spare = { id: room.next_item++, type: dropped, x: item.x, y: item.y, z: item.z };
+        const spare = { id: room.next_item++, type: dropped, rarity: player.rarity?.[dropped] || 0, x: item.x, y: item.y, z: item.z };
         room.items.push(spare);
         broadcast(room, { type: 'added', item: spare });
       }
@@ -259,12 +301,12 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
       if (!rooms.has(code)) rooms.set(code, { code, players: [], playing: false });
       room = rooms.get(code);
       player.avatar = [0, 1, 2, 3, 4, 5, 6].includes(data.avatar) ? data.avatar : 0;
-      if (room.players.filter(p => !p.bot).length >= 20) return (room = null);
+      if (room.players.filter(p => !p.bot).length >= 20) { room = null; return send(player, { type: 'error', text: 'That group is full (20 players)' }); }
       room.players.push(player);
       lobby(room);
       if (room.playing) {
         Object.assign(player, { spectator: true, alive: false });
-        send(player, { type: 'start', spectator: true, id: player.id, x: 0, z: 0, items: room.items, cars: room.cars, map: room.world.name });
+        send(player, { type: 'start', passed: (Date.now() - room.began) / 1000, storm: room.storm, broken: broken(room.world), spectator: true, id: player.id, x: 0, z: 0, items: room.items, cars: room.cars, map: room.world.name });
       }
       return;
     }
@@ -273,7 +315,7 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
       if (!old) return send(player, { type: 'error', text: 'The match can no longer be rejoined' });
       player = old; room = found;
       Object.assign(player, { socket, away: 0, seq: 0, used: {}, reloading: null });
-      return send(player, { type: 'start', token: player.token, id: player.id, x: player.x, y: player.y, z: player.z, items: room.items, cars: room.cars, map: room.world.name });
+      return send(player, { type: 'start', passed: (Date.now() - room.began) / 1000, storm: room.storm, broken: broken(room.world), token: player.token, id: player.id, x: player.x, y: player.y, z: player.z, items: room.items, cars: room.cars, map: room.world.name });
     }
     if (!room) return;
     if (data.type === 'avatar' && !room.playing && [0, 1, 2, 3, 4, 5, 6].includes(data.avatar)) player.avatar = data.avatar;
@@ -286,13 +328,22 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
     if (data.type === 'stand') player.down = 0;
     if (data.type === 'reload' && ammo_rules[data.gun]) player.reloading = { gun: data.gun, until: Date.now() + rule(player, data.gun)[1] * 0.8 };
     if (data.type === 'move' && data.seq === player.seq && [data.x, data.z, data.angle].every(Number.isFinite)) {
+      // riding a zip line: being near the cable means this is not a fall or a wall
+      player.zip = Number.isInteger(data.zip) ? data.zip : null;
+      player.zp = player.zip === null ? null : Number(data.zp) || 0;
+      const zipping = player.zip !== null && room.world.ziplines.some(({ a, b }) => {
+        const t = Math.max(0, Math.min(1, ((data.x - a.x) * (b.x - a.x) + (data.z - a.z) * (b.z - a.z)) / ((b.x - a.x) ** 2 + (b.z - a.z) ** 2)));
+        return Math.hypot(data.x - a.x - (b.x - a.x) * t, data.z - a.z - (b.z - a.z) * t) < 3;
+      });
+      if (zipping) player.peak = Number(data.y) || 0;
+      if (!zipping && player.car === null && room.world.hit(data.x, (Number(data.y) || 0) + 0.9, data.z, 0, 0.5)) Object.assign(data, { x: player.x, z: player.z });
       // a knocked down player stays where the car left them
       if (player.down) Object.assign(data, { x: player.x, y: player.y, z: player.z, stance: 2, moving: false });
       const now = Date.now();
       if (Math.hypot(data.x - player.x, data.z - player.z) > (player.car === null ? 12 : 32) * (now - player.moved) / 1000 + 1.5) return send(player, { type: 'correct', seq: player.seq, x: player.x, y: player.y, z: player.z, car: player.car, down: !!player.down });
       const speed = Math.hypot(data.x - player.x, data.z - player.z) / Math.max(0.05, (now - player.moved) / 1000);
       player.moved = now;
-      Object.assign(player, { x: data.x, z: data.z, angle: data.angle, pitch: Number(data.pitch) || 0, y: Number(data.y) || 0, stance: [0, 1, 2].includes(data.stance) ? data.stance : 0, moving: !!data.moving, sprint: !!data.sprint, ready: !!data.ready });
+      Object.assign(player, { x: data.x, z: data.z, angle: data.angle, pitch: Number(data.pitch) || 0, y: climbable(room, player, data), stance: [0, 1, 2].includes(data.stance) ? data.stance : 0, moving: !!data.moving, sprint: !!data.sprint, ready: !!data.ready });
       if (player.owned.includes(data.gun)) player.gun = data.gun;
       if (player.reloading && player.reloading.gun !== player.gun) player.reloading = null;
       const car = room.cars.find(c => c.id === player.car);
@@ -305,6 +356,7 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
         if (drop > 10) { hurt(room, player, (drop - 10) * 5, null, 'fell too far'); check_winner(room); }
       }
     }
+    if (data.type === 'shot' && room.world?.swimming(player.x, player.y, player.z)) return;
     if (data.type === 'shot' && !player.down && player.car === null && Array.isArray(data.hits)) {
       if (player.owned.includes(data.gun)) player.gun = data.gun;
       if (!player.gun) return;
@@ -324,10 +376,16 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
         const range = { Pistol: 40, SMG: 35, Rifle: 70, Sniper: 180, Shotgun: player.kits.includes('Shotgun') ? 24 : 18, M16: player.kits.includes('M16') ? 100 : 85, LMG: player.kits.includes('LMG') ? 145 : 125 }[player.gun];
         if (!victim || Math.hypot(victim.x - player.x, victim.z - player.z) > range + 2 || !clear(room, player, victim)) return;
         // one of the bullets has to end at the victim, with some slack for lag
-        if (!ends.some(([x, , z]) => Math.hypot(x - victim.x, z - victim.z) < 2.2)) return;
+        const end = ends.find(([x, , z]) => Math.hypot(x - victim.x, z - victim.z) < 2.2);
+        if (!end) return;
+        // the shot has to go roughly where the shooter faces, and the server decides what is a head shot
+        const turn = Math.atan2(victim.x - player.x, victim.z - player.z) - player.angle;
+        if (Math.hypot(victim.x - player.x, victim.z - player.z) > 8 && Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) > 0.7) return;
+        hit.head = !!hit.head && end[1] > victim.y + [1.55, 1.05, 0.3][victim.stance || 0] - 0.15;
         const scoped = player.gun === 'Sniper' && hit.head;
-        hurt(room, victim, scoped ? 90 : damage[player.gun] * (hit.head ? 2 : 1), player, undefined, scoped, !!hit.head);
+        hurt(room, victim, scoped ? 90 : Math.round(damage[player.gun] * boost(player, player.gun) * (hit.head ? 2 : 1)), player, undefined, scoped, !!hit.head);
       });
+      for (const [x, y, z] of ends) if ([x, y, z].every(Number.isFinite) && Math.hypot(x - player.x, z - player.z) < 185) shatter(room, x, y, z, 1.6);
       check_winner(room);
     }
     if (data.type === 'bomb' && !player.down && player.bombs > 0 && Number.isFinite(player.angle)) {
@@ -336,7 +394,8 @@ new WebSocketServer({ server, maxPayload: 4096 }).on('connection', socket => {
       const throwing = { angle: player.angle, pitch: player.pitch || 0, power: Math.max(1, Math.min(1.35, Number(data.power) || 1)) };
       const { x, y, z } = room.world.throw_to(from.x, from.y, from.z, throwing.angle, throwing.pitch, throwing.power);
       broadcast(room, { type: 'bomb', from, x, y, z, ...throwing });
-      setTimeout(() => room.playing && smoke(room, player, x, y, z), 2000);
+      const match = room.match;
+      setTimeout(() => room.playing && room.match === match && (shatter(room, x, y, z, 6), smoke(room, player, x, y, z)), 2000);
     }
     if (data.type === 'heal' && player.meds > 0 && player.health < 100) {
       player.meds--;
@@ -390,7 +449,15 @@ setInterval(() => rooms.forEach(room => {
   if (now > room.next_drop) { room.next_drop = now + 60000; supply_drop(room); }
   room.players.forEach(p => { if (p.bot && p.alive) bot_think(room, p, now); });
   room.players.forEach(p => { if (Math.hypot(p.x, p.z) > room.radius) hurt(room, p, 0.1 * room.phase, null); });
-  broadcast(room, { type: 'snapshot', radius: room.radius, cars: room.cars, zone: `${room.shrinking ? 'Zone shrinking' : 'Next shrink in'} ${Math.max(0, Math.ceil(room.clock))}s`, players: room.players.filter(p => !p.spectator).map(({ socket, ...p }) => p) });
+  // after dark, anyone without a gun is handed a pistol with a torch
+  if (Date.now() - room.began > 180000) room.players.forEach(p => { if (p.alive && !p.gun) Object.assign(p, { gun: 'Pistol', owned: [...new Set([...(p.owned || []), 'Pistol'])] }); });
+  room.tick_count = (room.tick_count || 0) + 1;
+  if (room.thunder[0] < Date.now()) { room.thunder.shift(); broadcast(room, { type: 'thunder' }); }
+  const all = room.players.filter(p => !p.spectator).map(({ socket, token, skip, used, route, post, ...p }) => p);
+  for (const viewer of room.players.filter(p => !p.bot)) send(viewer, { type: 'snapshot', radius: room.radius, cars: room.cars, zone: `${room.shrinking ? 'Zone shrinking' : 'Next shrink in'} ${Math.max(0, Math.ceil(room.clock))}s`, players: all.map(o => {
+    const p = room.players.find(q => q.id === o.id);
+    return viewer.spectator || visible_to(room, viewer, p) ? o : { ...o, x: 0, y: 0, z: 0, hidden: true };
+  }) });
   check_winner(room);
 }), 50);
 

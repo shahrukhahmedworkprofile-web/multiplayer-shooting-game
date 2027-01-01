@@ -1,0 +1,67 @@
+FRONTLINE - VERSION DETAILS
+Newest version first. Add a new section on top for every new version.
+
+== Version 41 ==
+Zip lines: top posts stand on the roof railings, taller posts, handle and cable overhead, both hands up.
+Getting on is now crouch and jump up (no more sitting on the edge). Getting off: drop, bend the knees, stand.
+Swimming: flat body with arm strokes and leg kicks; when stopped, treading with hands moving sideways.
+River: no ripples on bridges; flowing water is heard up to 5 m from the bank.
+Glass windows are solid across the whole ledge. Igloo entrance sides are solid; false light shafts removed.
+Ponds: shallow bowl with a smooth edge (looks only).
+Death: other messages are hidden; "You were killed by Name" or "You were eliminated".
+Avatar on the start and group screens; thinner lips. Arrow keys move. How to Play updated.
+
+== Version 40 ==
+Snow: igloos are taller with a closed rounded top (old cone roofs removed) and finished arched doorways.
+Forest river: 14 m wide, 3 m deep, players swim (slow, no shooting); three wooden bridges for players and cars. public/js/bridges.js
+Lighting: softer sun; each match goes from morning to night in 3 minutes (NIGHT_AT in public/js/night.js).
+Night: gun torches, a pistol is given to unarmed players, others appear as torch beams, no enemies on the minimap.
+Zip lines: roof corners, walk/sit/grab/ride/release animation, two-hand hold, handle returns to the top. public/js/zipline.js
+Start page: two sections (name + Start new game, code + Join a group match); avatar shown after joining; loading screen.
+Lips also on the menu character.
+To check in real play: driving over bridges, swimming pose, how other players see torches and zip rides.
+
+== Version 39 ==
+Forest: sunken walkable river flowing from a green hill waterfall; no trees, bushes, rocks, fields, loot or cars in it; cars cannot cross it.
+River sound: public/assets/river.mp3 looped near the bank.
+Zip lines from every rooftop (X or tap to ride, Space to let go). public/js/zipline.js
+Snow: single-floor houses are igloos.
+Hard mode: with 10 or fewer alive, bots ignore each other and hunt real players.
+Characters: lips and matte (non-shiny) materials. public/js/face.js
+
+== Version 38 ==
+Water: old waterfall removed. Forest has a shallow river (wading and flow sounds) and a far waterfall cliff. public/js/scenery.js
+Glass: one window per floor. A bullet or grenade shatters it; bodies are blocked before and after.
+Graphics: smoother characters, trees and rocks, generated stone texture with normal map, sharper resolution, sun glow.
+Storm: rain sound, exactly four thunder strikes (server timed, within about 3 minutes). public/js/storm-sound.js
+Gameplay: kill streak messages, 6 s kill camera, common/rare/gold guns (+0/10/25% damage), hard bots climb to the top floor.
+Fixes: less lag when shot, hidden far enemies are not sent to players, server checks aim direction, head shots and walls.
+Not done: game.js not split (new features are in separate files), no leaf photo textures, brick walls still use bump maps,
+bots do not shoot through intact glass, path tracing.
+
+== Version 37 ==
+Fixes
+- Rejoin tokens are no longer sent to other players.
+- Bots attack the nearest visible target (they used to favour real players).
+- Server limits how high a player can rise.
+- A grenade can no longer explode in the next match.
+- A full group now shows a message.
+Gameplay
+- Hard bots: seek a sniper rifle, climb up to 2 floors, shoot from windows, come down when the zone closes, heal in fights. server/climb.js
+- Minimap: an enemy shows only when they shoot and you are in their gun range, or when they move within 12 m.
+- Footsteps are heard within 12 m. public/js/footsteps.js
+- Every second match is a storm: rain, lightning, waterfall at the pond, day turns to night over 4 minutes. public/js/weather.js
+Graphics
+- HDRI sky that lights the scene and reflects in materials (public/assets/env).
+- Softer, sharper shadows; wooden upper floors; bumps on walls; water with wave normals, depth and foam edge.
+- High setting: ambient occlusion and film colour grade. public/js/graphics.js
+Not done
+- Glass panes (windows stay open for jumping), real volumetric light and path tracing.
+- Wallhack protection: all positions are still sent to every player.
+- game.js has not been split up.
+Assets: sky and textures from the three.js examples (sky originally from Poly Haven).
+
+== Up to Version 36 (summary) ==
+Rooms with group codes and ready list, host can start any time, late joiners spectate, rejoin, bots (easy/normal/hard/none),
+several maps, multi-floor houses, cars, guns with kits, armour and helmets, loot and death drops, death animation,
+minimap, kill feed, end screen, stats, graphics setting, crosshair settings, mobile controls in public/mobile.

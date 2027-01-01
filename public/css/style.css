@@ -26,7 +26,7 @@ button{background:#2a3b58;border:2px solid #ffffff1f;border-radius:10px;cursor:p
 #danger_text{position:fixed;left:16px;bottom:190px;background:#d9262ee6;padding:12px 16px;border-radius:10px;font-weight:700;animation:pulse 1s infinite alternate}@keyframes pulse{to{opacity:.55}}
 #board div{display:flex;justify-content:space-between;background:#ffffff0d;margin:3px 0;padding:5px 12px;border-radius:6px}details{text-align:left;margin:10px 0;font-size:13px}#roster{max-height:40vh;overflow:auto}
 #avatars{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}.avatar{margin:0;padding:4px;font-size:12px}.avatar img{width:100%;display:block}#menu{max-height:94%}
-select{font:inherit;padding:8px;margin:4px;border-radius:8px;background:#2a3b58;color:#fff}#preview{position:fixed;left:calc(50% + 260px);top:50%;transform:translateY(-50%);width:min(320px,calc(50% - 310px))}#drawer{position:fixed;z-index:5;right:0;top:0;bottom:0;width:300px;box-sizing:border-box;padding:20px;overflow:visible;background:#0b1322f5;transform:translateX(100%);transition:.3s;line-height:1.6}#drawer.open{transform:none}#tab{position:absolute;right:100%;top:20px;white-space:nowrap}
+select{font:inherit;padding:8px;margin:4px;border-radius:8px;background:#2a3b58;color:#fff}#preview{position:fixed;right:calc(50% + 230px);top:50%;transform:translateY(-50%);width:min(300px,calc(50% - 240px))}#drawer{position:fixed;z-index:5;right:0;top:0;bottom:0;width:300px;box-sizing:border-box;padding:20px;overflow:visible;background:#0b1322f5;transform:translateX(100%);transition:.3s;line-height:1.6}#drawer.open{transform:none}#tab{position:absolute;right:100%;top:20px;white-space:nowrap}
 #meds,#map{display:none}
 #kits{position:fixed;right:16px;bottom:70px;display:none}
 #map.full{right:50%;top:50%;width:80vmin;height:80vmin;transform:translate(50%,-50%);z-index:4}
@@ -53,7 +53,7 @@ body.over #mykills{right:auto;box-sizing:border-box}
 #squad li{display:flex;align-items:center;gap:8px;padding:6px 8px;margin:3px 0;background:#ffffff0d;border-radius:8px;font-size:14px}#squad li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#squad small{color:#9fb4d0}
 #squad i{width:12px;height:12px;border-radius:50%;background:#ff3b3b;box-shadow:0 0 6px #ff3b3b}#squad li.ready i{background:#35e06a;box-shadow:0 0 10px #35e06a;animation:blink .8s infinite alternate}@keyframes blink{to{opacity:.25}}
 #ready_button{width:100%;margin:0;padding:11px;font-weight:700;background:#1f9d4d;color:#fff}#ready_button.ready{background:#2a3b58}
-body.grouped #preview{display:none!important}
+@media (max-width:900px){#preview{display:none}}body.over #preview{display:none!important}
 @media (max-width:1000px){#squad{width:170px;padding:8px}#squad small{display:none}}
 
 #spectate{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);display:flex;gap:10px;z-index:5}#spectate[hidden]{display:none}
@@ -64,3 +64,10 @@ body.grouped #preview{display:none!important}
 .kill_card{display:flex;gap:10px;align-items:center;border-left:4px solid #e8b33a;border-right:4px solid #e8b33a}
 .kill_card b{color:#6ab8ff}.kill_card em{color:#ff7a6a;font-style:normal;font-weight:700}
 .kill_card.headshot{font-size:18px;background:linear-gradient(90deg,#7a0d0dcc,#2a0505cc,#7a0d0dcc);border-color:#ff2b2b}
+
+body.dead #prompt,body.dead #zip_hint,body.dead #praise,body.dead #danger,body.dead #danger_text,body.dead #reload,body.dead #night_clock,body.dead .drop_note{display:none!important}
+#entry section{background:#ffffff0d;border:1px solid #ffffff1f;border-radius:12px;padding:12px;margin-top:12px}
+#entry input,#entry #room_code{display:block;width:100%;box-sizing:border-box;margin:0 0 10px;padding:13px;text-align:center}
+#entry button,#entry #join_button,#entry #create_button{display:block;width:100%;margin:0;padding:14px;font-size:17px}
+#loader{position:fixed;inset:0;z-index:100;background:#0b1322;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:system-ui}
+.spin{width:54px;height:54px;border-radius:50%;border:6px solid #ffffff2a;border-top-color:#ffc53d;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}

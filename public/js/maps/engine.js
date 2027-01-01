@@ -5,9 +5,38 @@
   const half_size = 170, floor_height = 9.6, H = floor_height;
   const [n_trees, n_bushes, n_rocks] = layout.counts.map(n => Math.round(n * 1.8));
   const outer = [[-130,-130,2,1],[0,-135,1,0],[130,-125,3,0],[-135,0,3,1],[135,10,2,1],[-125,130,1,0],[10,135,3,0],[130,130,2,1]];
-  const houses = [...layout.houses, ...outer].map(([x, z, stories, roof]) => ({ x, z, stories, roof: stories === 1 ? 0 : roof }));
+  const houses = [...layout.houses, ...outer].map(([x, z, stories, roof]) => ({ x, z, stories, roof: stories === 1 ? 0 : roof, igloo: layout.name === 'snow' && stories === 1 }));
+  // the forest river: the path that stays furthest from the houses
+  let river = null;
+  if (layout.name === 'forest') {
+    let best = 0, gap = -1;
+    for (let z = -100; z <= 100; z += 2) {
+      const clear_by = Math.min(...houses.map(h => Math.abs(h.z - z - 6 * Math.sin(h.x / 38))));
+      if (clear_by > gap) { gap = clear_by; best = z; }
+    }
+    river = x => best + 6 * Math.sin(x / 38);
+  }
+  const river_gap = (x, z) => river ? Math.abs(z - river(x)) : 1e9;
+  const terrain = (x, z) => -3 * Math.max(0, Math.min(1, (8 - river_gap(x, z)) / 3));
+  // bridges go where no house is in the way
+  const bridges = [];
+  if (river) for (const want of [-90, 0, 90]) {
+    const x = [0, 12, -12, 24, -24, 36, -36].map(k => want + k).find(x => !houses.some(h => Math.abs(h.x - x) < 14 && Math.abs(h.z - river(x)) < 22)) ?? want;
+    bridges.push({ x, z: river(x), width: 8, length: 20 });
+  }
+  const on_bridge = (x, z, margin = 0) => bridges.some(b => Math.abs(x - b.x) < b.width / 2 - margin && Math.abs(z - b.z) < b.length / 2);
+  const swimming = (x, y, z) => y < -1 && terrain(x, z) < -1.6;
   const boxes = [], add = (kind, x, y, z, w, h, d) => boxes.push({ kind, x, y, z, w, h, d });
-  houses.forEach(({ x, z, stories, roof }, index) => {
+  houses.forEach(({ x, z, stories, roof, igloo }, index) => {
+    if (igloo) {
+      for (let i = 0; i < 40; i++) {
+        const a = i / 40 * Math.PI * 2;
+        if (Math.cos(a) < 0.96) add('igloo', x + Math.sin(a) * 7.3, 0, z + Math.cos(a) * 7.3, 1.3, 7, 1.3);
+      }
+      // solid sides along the entrance, the doorway stays open
+      for (const side of [-1, 1]) add('igloo', x + side * 2.25, 0, z + 7.9, 0.5, 3, 2.7);
+      return add('igloo', x, 8, z, 10, 0.5, 10);
+    }
     const wall = `wall${index % 3}`;
     for (let level = 0; level < stories; level++) {
       const y = level * H, s = level % 2 ? -1 : 1, top = level === stories - 1;
@@ -16,6 +45,7 @@
         const piece = (o, w, b, h) => add(wall, x + o, y + b, z + side * 8, w, h, 0.4);
         piece(-6.5, 3, 0, H); piece(6.5, 3, 0, H);
         for (const o of [-3.5, 3.5]) { piece(o, 3, 0, 1); piece(o, 3, 5, H - 5); }
+        if (side === (level % 2 ? 1 : -1)) piece(3.5, 3, 1, 4), Object.assign(boxes.at(-1), { kind: 'glass', d: 0.4 });
         if (level === 0 && side === 1) { piece(-1.75, 0.5, 0, H); piece(1.75, 0.5, 0, H); piece(0, 3, 3.5, H - 3.5); } else piece(0, 4, 0, H);
       }
       if (!top || roof) for (let i = 0; i < 24; i++) add('stair', x + s * 6.5, y, z + s * (-5.75 + i * 0.5), 2, (i + 1) * H / 24, 0.5);
@@ -36,6 +66,9 @@
   const fields = layout.fields.map(([x, z]) => ({ x, z, r: 9 }));
   // extra trees in the new outer ring keep the original centre unchanged
   for (let i = 0; i < n_trees / 3; i++) { const a = rnd(0, 6.28), r = rnd(148, 166); const spot = ({ x: Math.max(-167, Math.min(167, Math.cos(a) * r * 1.2)), z: Math.max(-167, Math.min(167, Math.sin(a) * r * 1.2)), s: rnd(0.7, 1.4) }); if (open(spot.x, spot.z)) trees.push(spot); }
+  // nothing grows or lies in the river
+  for (const [list, by] of [[trees, 12], [bushes, 11], [rocks, 11], [fields, 19]]) for (let i = list.length - 1; i >= 0; i--) if (river_gap(list[i].x, list[i].z) < by) list.splice(i, 1);
+  for (const list of [trees, bushes, rocks]) for (let i = list.length - 1; i >= 0; i--) if (bridges.some(b => Math.abs(list[i].x - b.x) < 8 && Math.abs(list[i].z - b.z) < 18)) list.splice(i, 1);
   trees.forEach(t => add('trunk', t.x, 0, t.z, 1.5, 6, 1.5));
   rocks.forEach(r => add('rock', r.x, 0, r.z, r.s * 2, r.s * 1.5, r.s * 2));
   const hidden = (x, z) => bushes.some(b => Math.hypot(x - b.x, z - b.z) < b.s * 1.3) || fields.some(f => Math.abs(x - f.x) < f.r && Math.abs(z - f.z) < f.r);
@@ -49,8 +82,8 @@
       }
   });
   const near = (x, z) => grid.get(`${cell(x)},${cell(z)}`) || [];
-  const hit = (x, y, z, pad, height) => near(x, z).some(b => Math.abs(x - b.x) < b.w / 2 + pad && Math.abs(z - b.z) < b.d / 2 + pad && y < b.y + b.h && y + height > b.y);
-  const ground = (x, y, z) => near(x, z).reduce((top, b) => Math.abs(x - b.x) < b.w / 2 + 0.2 && Math.abs(z - b.z) < b.d / 2 + 0.2 && b.y + b.h <= y + 0.45 ? Math.max(top, b.y + b.h) : top, 0);
+  const hit = (x, y, z, pad, height) => near(x, z).some(b => !(b.broken && height <= 0.35) && Math.abs(x - b.x) < b.w / 2 + pad && Math.abs(z - b.z) < b.d / 2 + pad && y < b.y + b.h && y + height > b.y);
+  const ground = (x, y, z) => near(x, z).reduce((top, b) => Math.abs(x - b.x) < b.w / 2 + 0.2 && Math.abs(z - b.z) < b.d / 2 + 0.2 && b.y + b.h <= y + 0.45 ? Math.max(top, b.y + b.h) : top, on_bridge(x, z) && y > -0.8 ? 0 : Math.max(-1.6, terrain(x, z)));
   const throw_to = (x, y, z, angle, pitch, power = 1) => {
     let vy = (Math.sin(pitch) * 18 + 6) * power, speed = Math.cos(pitch) * 18 * power;
     const path = [{ x, y, z }];
@@ -83,7 +116,19 @@
   const beside = (car, cars, spots) => spots.map(([side, ahead]) => car_spot(car, side, ahead)).find(p => Math.abs(p.x) < half_size && Math.abs(p.z) < half_size && !hit(p.x, 0.4, p.z, 0.35, 1.4) && !car_at(cars, p.x, 0, p.z, 0.3));
   // highest step under a body that has sunk into stairs
   const surface = (x, y, z) => near(x, z).reduce((top, b) => Math.abs(x - b.x) < b.w / 2 + 0.35 && Math.abs(z - b.z) < b.d / 2 + 0.35 && b.y + b.h <= y + 1.4 ? Math.max(top, b.y + b.h) : top, y);
-  return { surface, name: layout.name, half_size, floor_height, houses, boxes, trees, bushes, rocks, fields, hidden, hit, ground, throw_to, in_car, car_at, car_walls, car_touches, walk_blocked, beside };
+  const glass = boxes.filter(b => b.kind === 'glass');
+  // a zip line from every rooftop down to open ground
+  const ziplines = [];
+  for (const h of houses.filter(h => h.roof)) {
+    for (const [sx, sz, lean] of [1, -1].flatMap(sx => [1, -1].flatMap(sz => [0, 0.3, -0.3, 0.6, -0.6].map(lean => [sx, sz, lean])))) {
+      const angle = Math.atan2(sx, sz) + lean, dx = Math.sin(angle), dz = Math.cos(angle), top = h.stories * floor_height;
+      const a = { x: h.x + sx * 7.4, y: top + 1.3, z: h.z + sz * 7.4 }, b = { x: a.x + dx * 30, y: 1.2, z: a.z + dz * 30 };
+      const open = Math.abs(b.x) < half_size - 4 && Math.abs(b.z) < half_size - 4 && river_gap(b.x, b.z) > 11 && !hit(b.x, 0.3, b.z, 1.2, 2) &&
+        Array.from({ length: 40 }, (_, i) => 0.08 + i * 0.023).every(t => !hit(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t + 0.3, a.z + (b.z - a.z) * t, 0.3, 1.9));
+      if (open) { ziplines.push({ a, b, roof: top, posts: [[h.x + sx * 8, h.z + sz * 6.8], [h.x + sx * 6.8, h.z + sz * 8]] }); break; }
+    }
+  }
+  return { bridges, on_bridge, swimming, glass, ziplines, river, river_gap, terrain, surface, name: layout.name, half_size, floor_height, houses, boxes, trees, bushes, rocks, fields, hidden, hit, ground, throw_to, in_car, car_at, car_walls: c => (river_gap(c.x, c.z) < 8 && !on_bridge(c.x, c.z, 1)) || car_walls(c), car_touches, walk_blocked, beside };
   }
   if (typeof module !== 'undefined') module.exports = make; else root.make_world = name => make(root.layouts[name]);
 })(this);

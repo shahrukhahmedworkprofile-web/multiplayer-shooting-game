@@ -38,7 +38,7 @@ function homes(world) {
   const roof = new THREE.ExtrudeGeometry(profile, { depth: 17.4, bevelEnabled: false }).translate(0, 0, -8.7);
   for (const h of world.houses) {
     add(new THREE.PlaneGeometry(15.6, 15.6), floor, h.x, 0.07, h.z).rotation.x = -Math.PI / 2;
-    if (h.roof) continue;
+    if (h.roof || h.igloo) continue;
     const top = h.stories * world.floor_height;
     add(roof, slate, h.x, top, h.z);
     add(new THREE.BoxGeometry(1.3, 3.4, 1.3), brick, h.x + 3.6, top + 2.4, h.z - 4);
@@ -46,11 +46,18 @@ function homes(world) {
   }
 }
 
+const loader = new THREE.TextureLoader(), loaded = {};
+function photo(file, colour) {
+  return loaded[file] ||= loader.load(`/assets/env/${file}`, t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (colour) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; });
+}
 export function build(world) {
   const first = scene.children.length, view = views[world.name];
   add(new THREE.PlaneGeometry(500, 500), view.ground(), 0, 0, 0).rotation.x = -Math.PI / 2;
   if (view.roads) for (const along of [true, false]) add(new THREE.PlaneGeometry(along ? 230 : 6, along ? 6 : 230), paint(0x55565a), 0, along ? 0.03 : 0.04, along ? 22 : -22).rotation.x = -Math.PI / 2;
   const materials = surfaced(view.materials());
+  // real wood on the upper floors, and bumps that catch the light on every wall
+  if (materials.floor) Object.assign(materials.floor, { map: photo('hardwood2_diffuse.jpg', true), bumpMap: photo('hardwood2_bump.jpg'), bumpScale: 2, roughness: 0.55 });
+  for (const [kind, m] of Object.entries(materials)) if (kind.startsWith('wall') && m.map && !m.normalMap) { m.bumpMap = m.map; m.bumpScale = 3; }
   // one merged mesh per material keeps draw calls low
   for (const kind in materials) {
     const parts = world.boxes.filter(b => b.kind === kind).map(b => {

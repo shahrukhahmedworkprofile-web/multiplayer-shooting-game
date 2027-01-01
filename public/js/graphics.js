@@ -29,7 +29,7 @@ export function detail(world) {
   });
   // fake volumetric light: faint shafts falling from the front windows
   const beam = new THREE.MeshBasicMaterial({ color: 0xffe9b0, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-  const windows = world.houses.flatMap(h => [-3.5, 3.5].flatMap(o => [1, -1].map(side => [h.x + o, h.z + side * 5.7, side])));
+  const windows = world.houses.filter(h => !h.igloo).flatMap(h => [-3.5, 3.5].flatMap(o => [1, -1].map(side => [h.x + o, h.z + side * 5.7, side])));
   dummy.scale.setScalar(1);
   scatter(new THREE.PlaneGeometry(2.8, 5.6), beam, windows.length, i => {
     dummy.position.set(windows[i][0], 2.3, windows[i][1]);
@@ -40,30 +40,42 @@ export function detail(world) {
   for (let r = 10; r < half; r += 6) for (let a = 0; a < 6.28; a += 0.5) {
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (!clear(x, z)) continue;
-    add(new THREE.CircleGeometry(6, 40), water, x, 0.22, z).rotation.x = -Math.PI / 2;
+    add(new THREE.CircleGeometry(6.5, 48), water, x, -0.12, z).rotation.x = -Math.PI / 2;
     pond.set(x, 0, z);
+    water.uniforms.centre.value.set(x, z);
     return;
   }
 }
 
 export const pond = new THREE.Vector3();
+// depth of the shallow bowl under the pond, with a smooth edge
+export const pond_dip = (x, z) => {
+  const k = Math.max(0, Math.min(1, (7 - Math.hypot(x - pond.x, z - pond.z)) / 2.5));
+  return 0.5 * k * k * (3 - 2 * k);
+};
 const mirror = new THREE.PerspectiveCamera(), look = new THREE.Vector3();
 const reflection = new THREE.WebGLRenderTarget(256, 256, { type: THREE.HalfFloatType });
 let reflected = 0;
-const frame = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+const frame = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(1, 1) });
 const glow = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
 const size = new THREE.Vector2();
 const vertexShader = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+const waves = new THREE.TextureLoader().load('/assets/env/waternormals.jpg', t => t.wrapS = t.wrapT = THREE.RepeatWrapping);
+waves.wrapS = waves.wrapT = THREE.RepeatWrapping;
 const water = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false,
-  uniforms: { map: { value: reflection.texture }, size: { value: size }, time: { value: 0 } },
+  uniforms: { map: { value: reflection.texture }, size: { value: size }, time: { value: 0 }, waves: { value: waves }, centre: { value: new THREE.Vector2() } },
   vertexShader: 'varying vec2 at; void main() { at = (modelMatrix * vec4(position, 1.0)).xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D map; uniform vec2 size; uniform float time; varying vec2 at;
+  fragmentShader: `uniform sampler2D map, waves; uniform vec2 size, centre; uniform float time; varying vec2 at;
     void main() {
-      float a = sin(at.x * 2.3 + time * 2.0) + sin(at.y * 3.1 - time * 1.6), b = sin((at.x + at.y) * 1.7 + time * 2.7);
-      vec2 p = gl_FragCoord.xy / size + vec2(a, b) * 0.006;
-      vec3 colour = mix(vec3(0.03, 0.17, 0.24), texture2D(map, vec2(p.x, 1.0 - p.y)).rgb, 0.45) + smoothstep(1.7, 2.8, a + b) * 0.3;
-      gl_FragColor = vec4(colour, 0.68);
+      vec3 n = texture2D(waves, at * 0.11 + time * vec2(0.025, 0.018)).rgb + texture2D(waves, at * 0.23 - time * vec2(0.03, 0.012)).rgb - 1.0;
+      vec2 p = gl_FragCoord.xy / size + n.xy * 0.025;
+      float deep = smoothstep(6.0, 1.0, distance(at, centre));
+      vec3 body = mix(vec3(0.10, 0.36, 0.36), vec3(0.01, 0.08, 0.16), deep);
+      vec3 colour = mix(body, texture2D(map, vec2(p.x, 1.0 - p.y)).rgb, 0.5 - 0.15 * deep);
+      colour += pow(max(dot(normalize(n.xzy), normalize(vec3(0.4, 0.8, 0.3))), 0.0), 24.0) * 0.5;
+      colour = mix(vec3(0.8, 0.92, 0.95), colour, smoothstep(0.0, 0.5, 6.2 - distance(at, centre) + n.x * 0.3));
+      gl_FragColor = vec4(colour, 0.55 + 0.3 * deep);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     }`
@@ -77,14 +89,26 @@ const bright = new THREE.ShaderMaterial({
       gl_FragColor = vec4(sum / 49.0, 1.0); }`
 });
 const grade = new THREE.ShaderMaterial({
-  uniforms: { map: { value: frame.texture }, bloom: { value: glow.texture }, tint: { value: new THREE.Color() } },
+  uniforms: { map: { value: frame.texture }, bloom: { value: glow.texture }, depth: { value: frame.depthTexture }, texel: { value: new THREE.Vector2() }, tint: { value: new THREE.Color() } },
   vertexShader,
-  fragmentShader: `uniform sampler2D map, bloom; uniform vec3 tint; varying vec2 vUv;
-    void main() { gl_FragColor = vec4(texture2D(map, vUv).rgb + texture2D(bloom, vUv).rgb * 1.5, 1.0);
+  fragmentShader: `uniform sampler2D map, bloom, depth; uniform vec2 texel; uniform vec3 tint; varying vec2 vUv;
+    float away(vec2 uv) { return 0.2 / (600.1 - texture2D(depth, uv).x * 599.9) * 600.0; }
+    float shade() {
+      float here = away(vUv), dark = 0.0;
+      if (here > 90.0) return 1.0;
+      for (int i = 0; i < 12; i++) {
+        float a = float(i) * 2.4, r = (4.0 + float(i) * 3.0) / max(1.0, here * 0.12);
+        float closer = here - away(vUv + vec2(cos(a), sin(a)) * r * texel);
+        dark += smoothstep(0.04, 0.35, closer) * (1.0 - smoothstep(0.6, 1.6, closer));
+      }
+      return 1.0 - dark / 12.0 * 0.75;
+    }
+    void main() { gl_FragColor = vec4(texture2D(map, vUv).rgb * shade() + texture2D(bloom, vUv).rgb * 1.5, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     float grey = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-    gl_FragColor.rgb = mix(vec3(grey), gl_FragColor.rgb, 1.12) * tint; }`
+    gl_FragColor.rgb = mix(vec3(grey), gl_FragColor.rgb, 1.12) * tint;
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, smoothstep(0.0, 1.0, gl_FragColor.rgb), 0.35) * (1.0 - 0.35 * pow(distance(vUv, vec2(0.5)) * 1.35, 3.0)); }`
 });
 const tints = { town: [1.03, 1, 0.97], desert: [1.08, 1, 0.9], snow: [0.95, 1, 1.08], forest: [0.95, 1.04, 0.95] };
 const screen = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), flat = new THREE.OrthographicCamera();
@@ -108,6 +132,7 @@ export function draw(renderer, world_scene, camera, map, effects) {
   }
   if (frame.width !== size.x || frame.height !== size.y) {
     frame.setSize(size.x, size.y);
+    grade.uniforms.texel.value.set(1 / size.x, 1 / size.y);
     glow.setSize(size.x >> 2, size.y >> 2);
     bright.uniforms.texel.value.set(4 / size.x, 4 / size.y);
   }
