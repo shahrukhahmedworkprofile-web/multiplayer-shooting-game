@@ -1,5 +1,5 @@
 const climb = require('./climb.js');
-module.exports = ({ hurt, pick, clear, broadcast, damage }) => function bot_think(room, b, now) {
+module.exports = ({ hurt, pick, clear, broadcast, damage, break_window }) => function bot_think(room, b, now) {
   const world = room.world, [chance, reaction, delay, power] = room.level;
   // knocked down by a car: stay down for two seconds
   if (b.down) {
@@ -12,7 +12,7 @@ module.exports = ({ hurt, pick, clear, broadcast, damage }) => function bot_thin
   // hard mode, ten left: the bots stop fighting each other and hunt the real players
   const living = room.players.filter(p => p.alive), finale = room.hard && living.length <= 10 && living.some(p => !p.bot);
   // the nearest visible target, whether a player or a bot
-  const foe = b.gun && !world.swimming(b.x, b.y, b.z) && room.players.filter(p => p !== b && p.alive && !(finale && p.bot) && gap(p) < (world.hidden(p.x, p.z) ? 6 : sniping ? 130 : room.hard ? 60 : 45)).sort((p, q) => gap(p) - gap(q)).find(p => clear(room, b, p));
+  const foe = b.gun && !world.swimming(b.x, b.y, b.z) && room.players.filter(p => p !== b && p.alive && !(finale && p.bot) && gap(p) < (world.hidden(p.x, p.z) ? 6 : sniping ? 130 : room.hard ? 60 : 45)).sort((p, q) => gap(p) - gap(q)).find(p => clear(room, b, p, true));
   b.moving = false;
   if (foe) {
     b.angle = Math.atan2(foe.x - b.x, foe.z - b.z);
@@ -23,6 +23,8 @@ module.exports = ({ hurt, pick, clear, broadcast, damage }) => function bot_thin
     if (!b.post && !blocked(x, z)) Object.assign(b, { x, z, moving: true, y: world.ground(x, b.y, z) });
     if (now - b.seen > reaction && now - b.fired > (sniping ? 1600 : delay) && now > room.grace) {
       b.fired = now;
+      const pane = break_window(room, b, foe);
+      if (pane) return broadcast(room, { type: 'shot', id: b.id, gun: b.gun, flesh: false, ends: [pane] });
       const hit = Math.random() < chance;
       broadcast(room, { type: 'shot', id: b.id, gun: b.gun, flesh: hit, ends: [[foe.x + (hit ? 0 : 1.5), foe.y + 1.2, foe.z]] });
       if (hit) hurt(room, foe, sniping ? 45 : power, b);

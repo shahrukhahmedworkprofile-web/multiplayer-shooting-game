@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { photo, pixels, paint, add } from '../../helpers.js';
+import { flower_gardens } from '../garden.js';
 import { helper, scatter, set, leaf_card, crown, ball, pine, foliage } from '../nature.js';
 export default {
   ground: () => photo('grasslight-big.jpg', 0xffffff, 90), roads: true, hills: [0x5d8a57, 0x6f9a5c, 0x7f9f78],
@@ -12,8 +13,6 @@ foliage(crown(45, ball(1.25), 1), leaf_card([108, 48, 28]), world.bushes, b => s
 const tufts = Array.from({ length: 2600 }, () => ({ x: Math.random() * 226 - 113, z: Math.random() * 226 - 113 })).filter(g => !world.houses.some(h => Math.abs(g.x - h.x) < 9 && Math.abs(g.z - h.z) < 9));
 scatter(new THREE.ConeGeometry(0.05, 0.32, 3), 0x7fae45, tufts, g => set(g.x, 0.22, g.z, 1 + Math.random()));
 scatter(new THREE.DodecahedronGeometry(1.25), 0x8b8d8a, world.rocks, r => set(r.x, r.s * 0.7, r.z, r.s));
-const corn = world.fields.flatMap(f => Array.from({ length: 400 }, (_, i) => ({ x: f.x - f.r + (i % 20) * f.r / 10 + Math.random() * 0.4, z: f.z - f.r + Math.floor(i / 20) * f.r / 10 + Math.random() * 0.4 })));
-scatter(new THREE.ConeGeometry(0.28, 2.4, 5), 0x8fae3a, corn, c => set(c.x, 1.2, c.z));
-scatter(new THREE.CylinderGeometry(0.07, 0.11, 0.6, 5), 0xe8c04a, corn, c => set(c.x, 1.8, c.z + 0.12));
+flower_gardens(world);
   }
 };

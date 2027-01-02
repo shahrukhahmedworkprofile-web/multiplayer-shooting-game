@@ -41,7 +41,7 @@ export function build_ziplines(scene, world) {
     }
     const handle = new THREE.Group(), v = (x, y) => new THREE.Vector3(x, y, 0);
     bar(handle, v(0, 0.08), v(0, -0.22), 0.045);
-    bar(handle, v(-0.32, -0.22), v(0.32, -0.22), 0.045, grip);
+    bar(handle, v(-0.32, -0.22), v(0.32, -0.22), 0.035, grip);
     handle.rotation.y = Math.atan2(line.b.x - line.a.x, line.b.z - line.a.z);
     handle.position.copy(top);
     handle.userData.t = 0;

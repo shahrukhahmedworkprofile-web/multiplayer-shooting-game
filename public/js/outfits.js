@@ -31,6 +31,33 @@ function material(color) {
   return materials.get(color);
 }
 
+// colours drawn into the cloth itself, so nothing can float or stick out
+function paint(index, meshes, marks) {
+  const point = new THREE.Vector3();
+  for (const o of meshes) {
+    const count = o.geometry.attributes.position.count, data = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) o.getVertexPosition(i, point).applyMatrix4(o.matrixWorld).toArray(data, i * 3);
+    o.geometry.setAttribute('cloth', new THREE.BufferAttribute(data, 3));
+    const key = `paint:${index}:${o.material.uuid}`;
+    if (!materials.has(key)) {
+      const lines = marks.map(({ at: [x, y, side], size: [w, h], color }) => {
+        const c = new THREE.Color(color);
+        return `if (abs(vCloth.x - (${x.toFixed(4)})) < ${w.toFixed(4)} && abs(vCloth.y - ${y.toFixed(4)}) < ${h.toFixed(4)} && vCloth.z * ${side.toFixed(1)} > 0.0) diffuseColor.rgb = vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)});`;
+      }).join('\n');
+      const extend = m => Object.assign(m, {
+        onBeforeCompile: shader => {
+          shader.vertexShader = 'attribute vec3 cloth;\nvarying vec3 vCloth;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCloth = cloth;');
+          shader.fragmentShader = 'varying vec3 vCloth;\n' + shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + lines);
+        },
+        customProgramCacheKey: () => 'paint' + index,
+        clone() { return extend(new this.constructor().copy(this)); },
+      });
+      materials.set(key, extend(o.material.clone()));
+    }
+    o.material = materials.get(key);
+  }
+}
+
 export function dress(index, body, bones) {
   const skins = [], hats = [];
   body.traverse(o => {
@@ -46,6 +73,7 @@ export function dress(index, body, bones) {
     }
   });
   hats.forEach(hat => hat.removeFromParent());
+  body.userData.female = [1, 4, 5, 6].includes(index);
   body.updateMatrixWorld(true);
 
   const wear = (mesh, bone, torso) => {
@@ -74,7 +102,7 @@ export function dress(index, body, bones) {
     mesh.scale.set(width, height, 0.02);
     wear(mesh, bones[bone], torso);
   };
-  for (const [bone, x, rise, side, width, height, color] of kit[index]) box(bone, x, at(bone).y + rise, side, width, height, color, true);
+  paint(index, skins.filter(o => !/Head/.test(o.name + o.parent.name)), kit[index].map(([bone, x, rise, side, w, h, color]) => ({ at: [x, at(bone).y + rise, side], size: [w / 2, h / 2], color })));
   if (index in cargo) for (const k of ['L', 'R']) {
     const knee = at(`LowerLeg${k}`), hip = at(`UpperLeg${k}`);
     box(`UpperLeg${k}`, (hip.x + knee.x) / 2, (hip.y + knee.y) / 2, 1, 0.09, 0.13, cargo[index], false);

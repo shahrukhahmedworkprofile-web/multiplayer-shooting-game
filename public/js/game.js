@@ -235,7 +235,18 @@ function sit(s, keep, dir, spot) {
     reach(...arm, spot(side * 0.17, 1.33, 0.21), dir(side, -0.5, 0));
   }
 }
-let kill_streak = 0, last_kill = 0, kill_cam = null;
+let kill_streak = 0, last_kill = 0, kill_cam = null, reveal = null;
+const marker_cone = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.8, 12), new THREE.MeshBasicMaterial({ color: 0xff3b30, depthTest: false, transparent: true }));
+marker_cone.rotation.x = Math.PI;
+marker_cone.renderOrder = 99;
+// red arrow over the killer, seen through walls
+function mark_killer() {
+  const target = reveal?.until > performance.now() && snapshot.find(p => p.id === reveal.id);
+  marker_cone.visible = !!target;
+  if (!target) return void $('#reveal_note').remove();
+  scene.add(marker_cone);
+  marker_cone.position.set(target.x, target.y + 3, target.z);
+}
 function update_soldier(data, dt) {
   if (data.hidden) { const gone = soldiers.get(data.id); if (gone) gone.group.visible = false; return; }
   let s = soldiers.get(data.id);
@@ -315,7 +326,11 @@ function update_soldier(data, dt) {
   pose(s, { ...data, ...(zip != null || wet ? { moving: false, sprint: false } : {}), stance: crouching ? 1 : data.stance, hang, firing: data.id === me.id ? mouse_down || zooming : performance.now() - (s.fired || 0) < 900 }, dt);
   special_pose(s, data, wet, zip, dt);
   // walking into the pond: the body follows the bowl (looks only)
-  if (data.alive && data.car == null && s.group.position.y < 0.3) s.model.position.y -= pond_dip(s.group.position.x, s.group.position.z);
+  if (data.alive && data.car == null && s.group.position.y < 0.3) {
+    const dip = pond_dip(s.group.position.x, s.group.position.z);
+    s.model.position.y -= dip;
+    if (s.hand.visible) s.hand.position.y -= dip;
+  }
   if (is_night()) s.label.visible = false;
   s.label.visible = data.alive && data.id !== me.id && Math.hypot(data.x - me.x, data.z - me.z) < 14 && !world.hidden(data.x, data.z);
   s.label.position.y = [2.55, 2.0, 1.15][data.stance || 0];
@@ -763,6 +778,13 @@ function on_message({ data }) {
       window.praise_timer = setTimeout(() => $('#praise').hide(), 2000);
     }, message.headshot ? 900 : 0);
   }
+  if (message.type === 'reveal') {
+    reveal = { id: message.id, until: performance.now() + 8000 };
+    kill_cam = reveal;
+    $('#reveal_note').remove();
+    $('<div id="reveal_note">').text(`${message.direct ? 'Killed by' : 'Still hiding:'} ${message.name}`)
+      .css({ position: 'fixed', top: '18%', left: 0, right: 0, textAlign: 'center', font: 'bold 28px sans-serif', color: '#ff5a4f', textShadow: '0 2px 4px #000', zIndex: 7, pointerEvents: 'none' }).appendTo('body');
+  }
   if (message.type === 'killed' && me) {
     kill_streak = 0;
     kill_cam = { id: message.by_id, until: performance.now() + 6500 };
@@ -774,7 +796,7 @@ function on_message({ data }) {
     $('#danger').stop(true).css({ opacity: 0 });
   }
   if (message.type === 'over' && !message.shown) {
-    for (const p of snapshot) p.alive = p.id === message.winner_id;
+    for (const p of snapshot) p.alive = p.id === message.winner_id || !!message.survivors?.includes(p.id);
     if (me) me.alive = me.dancing = me.id === message.winner_id;
     const winner = soldiers.get(message.winner_id);
     if (winner) winner.dance = performance.now();
@@ -1057,6 +1079,7 @@ function render(now) {
     const far = reach_to.distanceTo(eye);
     me.cam_far = scoped || far < (me.cam_far ?? far) ? far : me.cam_far + (far - me.cam_far) * Math.min(1, dt * 4) || far;
     camera.position.copy(eye).add(reach_to.sub(eye).setLength(me.cam_far));
+    if (world.swimming(me.x, me.y, me.z) && world.on_bridge(camera.position.x, camera.position.z)) camera.position.y = Math.min(camera.position.y, world.lift(camera.position.x, camera.position.z) - 0.65);
     camera.lookAt(forward.multiplyScalar(30).add(eye));
   } else {
     camera.position.set(Math.sin(now / 12000) * 70, 30, Math.cos(now / 12000) * 70);
@@ -1093,6 +1116,13 @@ function render(now) {
   weather(scene, sun, sky_light, camera, pond, $('#quality').val() === 'low');
   move_scenery(camera, sun, dt);
   torches(scene, camera, me, snapshot, soldiers, heights, !!me);
+  for (const car of cars) {
+    const { x, z } = car.position, dx = Math.sin(car.rotation.y) * 1.5, dz = Math.cos(car.rotation.y) * 1.5;
+    car.position.y = world.lift(x, z);
+    car.rotation.order = 'YXZ';
+    car.rotation.x = -Math.atan2(world.lift(x + dx, z + dz) - world.lift(x - dx, z - dz), 3);
+  }
+  mark_killer();
   zip_handles(world, snapshot, me?.alive ? me : null, dt);
   ambience(audio, muted ? 0 : Number($('#volume').val()), raining(), me?.alive ? river_distance(me.x, me.z) : 1e9);
   draw(renderer, scene, camera, world?.name, $('#fx').prop('checked') && !document.body.classList.contains('mobile'));
@@ -1233,7 +1263,7 @@ function wade(s, data) {
   if (world.on_bridge(p.x, p.z) && p.y > -0.8) return;
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.38, 28), new THREE.MeshBasicMaterial({ color: 0xdff6ff, transparent: true, depthWrite: false }));
   ring.rotation.x = -Math.PI / 2;
-  ring.position.set(p.x, pond_dip(p.x, p.z) ? -0.09 : 0.25, p.z);
+  ring.position.set(p.x, pond_dip(p.x, p.z) ? -0.09 : -0.76, p.z);
   scene.add(ring);
   ripples.push({ ring, born: performance.now() });
 }
@@ -1392,6 +1422,36 @@ function record(message) {
 }
 show_stats();
 
+// overhand grip: backs of the hands towards the camera behind, thumbs inwards, fingers wrapped over the bar
+function grip(s, k, side, arm, at, turn, keep) {
+  const b = s.bones, wrist = arm[2];
+  keep(arm[0], arm[1], wrist);
+  const target = at(side * 0.22, 2.48, -0.07), pole = turn(side, -0.2, 0.4);
+  reach(...arm, target, pole);
+  const where = name => b[name + k].getWorldPosition(v());
+  const basis = (along, across) => {
+    const y = along.clone().normalize(), x = across.clone().addScaledVector(y, -across.dot(y)).normalize();
+    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y)));
+  };
+  const now = basis(where('Middle2').sub(where('Wrist')), where('Index2').sub(where('Pinky2')));
+  const want = basis(turn(0, 1, 0.3), turn(-side, 0, 0));
+  const world_turn = want.multiply(now.invert()).multiply(wrist.getWorldQuaternion(new THREE.Quaternion()));
+  wrist.quaternion.copy(wrist.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world_turn));
+  wrist.updateMatrixWorld(true);
+  // move the arm so the knuckles sit just above and behind the bar (HANG - 0.22)
+  reach(...arm, target.add(at(side * 0.22, 2.65, -0.05)).sub(where('Middle1')), pole);
+  wrist.quaternion.copy(wrist.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world_turn));
+  wrist.updateMatrixWorld(true);
+  const bend = (finger, directions) => directions.forEach((d, i) => {
+    const bone = b[finger + (i + 1) + k], next = b[finger + (i + 2) + k];
+    if (!d || !bone || !next) return;
+    keep(bone);
+    point(bone, next, turn(...d));
+  });
+  for (const finger of ['Index', 'Middle', 'Ring', 'Pinky']) bend(finger, [[0, 0.35, 1], [0, -1, 0.35], [0, -0.35, -1]]);
+  bend('Thumb', [[-side, -0.4, 0.6], [-side, -0.2, 0.5]]);
+}
+
 // swimming, treading water and hanging from a zip handle with both hands
 function special_pose(s, data, wet, zip, dt) {
   const hang = zip === 2 || zip === 3;
@@ -1413,12 +1473,12 @@ function special_pose(s, data, wet, zip, dt) {
   s.group.updateMatrixWorld(true);
   for (const [k, side] of [['L', 1], ['R', -1]]) {
     const arm = [b[`UpperArm${k}`], b[`LowerArm${k}`], b[`Wrist${k}`]];
-    if (!wet) { limb(arm, at(side * 0.22, 2.62, 0.02), turn(side, -0.2, 0.4)); continue; }
+    if (!wet) { grip(s, k, side, arm, at, turn, keep); continue; }
     const leg = [b[`UpperLeg${k}`], b[`LowerLeg${k}`], b[`Ankle${k}`]], foot = b[`Foot${k}`];
     const phase = t * 4.2 + (side > 0 ? Math.PI : 0), shoulder = arm[0].getWorldPosition(v());
     // flat: over-arm strokes. still: hands sweep out and back
     const target = flat > 0.5
-      ? turn(side * 0.18, Math.sin(phase) * 0.38, Math.cos(phase) * 0.62 + 0.1)
+      ? turn(side * 0.18, -Math.sin(phase) * 0.38, Math.cos(phase) * 0.62 + 0.1)
       : turn(side * (0.48 + Math.sin(t * 3) * 0.25), -0.28, 0.3);
     limb(arm, shoulder.add(target), turn(side, flat > 0.5 ? 0.3 : -1, 0));
     const ankle = leg[2].getWorldPosition(v()), sole = foot.getWorldPosition(v()), kick = Math.sin(t * mix(4, 9) + (side > 0 ? Math.PI : 0));

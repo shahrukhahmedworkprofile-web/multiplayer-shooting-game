@@ -27,14 +27,23 @@ export function detail(world) {
     dummy.position.set((Math.random() * 2 - 1) * half, 0.04, (Math.random() * 2 - 1) * half);
     dummy.scale.setScalar(0.5 + Math.random());
   });
-  // fake volumetric light: faint shafts falling from the front windows
-  const beam = new THREE.MeshBasicMaterial({ color: 0xffe9b0, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-  const windows = world.houses.filter(h => !h.igloo).flatMap(h => [-3.5, 3.5].flatMap(o => [1, -1].map(side => [h.x + o, h.z + side * 5.7, side])));
-  dummy.scale.setScalar(1);
-  scatter(new THREE.PlaneGeometry(2.8, 5.6), beam, windows.length, i => {
-    dummy.position.set(windows[i][0], 2.3, windows[i][1]);
-    dummy.rotation.set(windows[i][2] * 0.85, 0, 0);
-  });
+  // fake volumetric light: from the window opening (1 to 5 high) down to the floor, fading out
+  const beam = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const shaft = (high, reach, glow) => {
+    const geometry = new THREE.BufferGeometry(), warm = new THREE.Color(0xffe9b0).multiplyScalar(glow);
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1.45, high, 0, 1.45, high, 0, -1.7, 0.1, -reach, 1.7, 0.1, -reach], 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute([warm.r, warm.g, warm.b, warm.r, warm.g, warm.b, 0, 0, 0, 0, 0, 0], 3));
+    geometry.setIndex([0, 2, 1, 1, 2, 3]);
+    return geometry;
+  };
+  const windows = world.houses.filter(h => !h.igloo).flatMap(h => [-3.5, 3.5].flatMap(o => [1, -1].map(side => [h.x + o, h.z + side * 7.8, side])));
+  for (const geometry of [shaft(5, 5.5, 0.08), shaft(1, 2.2, 0.04)]) {
+    dummy.scale.setScalar(1);
+    scatter(geometry, beam, windows.length, i => {
+      dummy.position.set(windows[i][0], 0, windows[i][1]);
+      dummy.rotation.set(0, windows[i][2] > 0 ? 0 : Math.PI, 0);
+    });
+  }
   // one reflecting pond on the first clear patch near the centre
   const clear = (x, z) => !world.houses.some(h => Math.abs(x - h.x) < 17 && Math.abs(z - h.z) < 17) && !world.trees.some(t => Math.hypot(x - t.x, z - t.z) < 8);
   for (let r = 10; r < half; r += 6) for (let a = 0; a < 6.28; a += 0.5) {

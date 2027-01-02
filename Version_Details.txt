@@ -1,5 +1,27 @@
+== Version 42 ==
+Female characters: lips slightly lower.
+Bridges: longer, sloped ends, raised middle to swim under; cars tilt with the slope; swim camera stays under the deck.
+River bank: ground and bank now follow the same curve.
+Zip line: closed hands over a thinner handle.
+Belts, stripes and badges are painted on the clothes (no floating pieces).
+Match end: when only bots remain they stay alive; 8 s killer view with a red arrow, then the match ends.
+Not tested: swimming under bridges, driving over them, female lips close up, belts on every character, phones, real multiplayer.
+
 FRONTLINE - VERSION DETAILS
 Newest version first. Add a new section on top for every new version.
+
+== Version 41 (update) ==
+Bots see through windows: the first shot breaks the glass, the next ones hit.
+Glass: faint live reflections on the two nearest windows (off on Low graphics and mobile).
+Window light: soft shafts from the window top to the floor, fading out.
+Ponds: the gun stays in the player's hands.
+Swimming: arm strokes now pull backwards under water.
+River: water sits below the ground (deeper swim), earth banks with stones.
+Bridges: railings block players and cars; jump onto them, then into the river. Bullets pass between the rails.
+Zip lines: both hands wrap over the handle, backs of the hands towards the camera.
+Town: corn fields are now flower gardens with paths; they still hide players. public/js/maps/garden.js
+Tested in one headless browser: river, swimming, railing, zip grip, garden, window light, reflections. Bot glass shots tested in a script.
+Not tested: several real players, cars on bridges, phones, low-end PC speed, the gun position in ponds by eye.
 
 == Version 41 ==
 Zip lines: top posts stand on the roof railings, taller posts, handle and cable overhead, both hands up.

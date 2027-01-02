@@ -1,8 +1,9 @@
 // Forest river and far waterfall, breakable window glass, smoother shapes, stone textures, sun glow.
 import * as THREE from 'three';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 import { build_bridges } from './bridges.js';
 
-const RIVER_WIDTH = 14;
+const RIVER_WIDTH = 14, WATER = -0.8;
 import { pond, pond_dip } from './graphics.js';
 let river = null, group = new THREE.Group(), panes = [], shards = [], sun_glow;
 const waves = new THREE.TextureLoader().load('/assets/env/waternormals.jpg', t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; });
@@ -104,7 +105,7 @@ function ribbon(world, width, height, material, tile = 9) {
 function drape(world, objects) {
   const bank = [];
   for (let x = -world.half_size - 40; world.river && x <= world.half_size + 20; x += 3) bank.push(world.river(x));
-  const low = Math.min(...bank) - 6, high = Math.max(...bank) + 6, matrix = new THREE.Matrix4(), spot = new THREE.Vector3();
+  const middle = world.river ? (Math.min(...bank) + Math.max(...bank)) / 2 : 0, low = Math.min(...bank) - 6, high = Math.max(...bank) + 6, matrix = new THREE.Matrix4(), spot = new THREE.Vector3();
   for (const o of objects) {
     if (o.isInstancedMesh) {
       for (let i = 0; i < o.count; i++) {
@@ -125,7 +126,12 @@ function drape(world, objects) {
     xs.push(p.width / 2);
     for (let z = c.z - p.height / 2; z < c.z + p.height / 2; z += Math.abs(z - pond.z) < 16 ? 0.5 : z > low - 8 && z < high ? 0.7 : 8) zs.push(z);
     zs.push(c.z + p.height / 2);
-    for (const z of zs) for (const x of xs) {
+    if (world.river) for (const gap of [-8.5, -8, -5, 5, 8, 8.5]) zs.push(middle + gap);
+    zs.sort((a, b) => a - b);
+    // rows near the river curve with it, so ground and bank share the same edges
+    const curve = (x, z) => world.river ? z + (world.river(x) - middle) * Math.max(0, Math.min(1, (30 - Math.abs(z - middle)) / 16)) : z;
+    for (const row of zs) for (const x of xs) {
+      const z = curve(c.x + x, row);
       points.push(x, world.terrain(c.x + x, z) - pond_dip(c.x + x, z), z - c.z);
       uv.push((x + p.width / 2) / p.width, 1 - (z - c.z + p.height / 2) / p.height);
     }
@@ -143,15 +149,60 @@ function drape(world, objects) {
   }
 }
 
+// earth banks from the grass down into the water, with stones along the waterline
+function add_banks(world) {
+  const from = -world.half_size - 30, to = world.half_size + 20, steps = 220, gaps = [5, 6, 7.2, 7.7, 8.05, 8.5];
+  const shades = [0x5b4a32, 0x6b5636, 0x7d6540, 0x9a7f52, 0x7a6a3c, 0x5f7a35].map(c => new THREE.Color(c));
+  const earth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }), stones = [];
+  for (const side of [-1, 1]) {
+    const points = [], colours = [], index = [];
+    for (let i = 0; i <= steps; i++) {
+      const x = from + (to - from) * i / steps;
+      gaps.forEach((gap, k) => {
+        const z = world.river(x) + side * gap;
+        points.push(x, world.terrain(x, z) + 0.012, z);
+        const shade = 0.9 + Math.random() * 0.2;
+        colours.push(shades[k].r * shade, shades[k].g * shade, shades[k].b * shade);
+      });
+      if (i < steps) for (let k = 0; k < gaps.length - 1; k++) {
+        const a = i * gaps.length + k, b = a + gaps.length;
+        index.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+      for (let n = 0; n < 2; n++) {
+        const sx = x + Math.random() * 2, gap = 6.9 + Math.random() * 1.2;
+        if (!world.on_bridge(sx, world.river(sx))) stones.push([sx, world.river(sx) + side * gap]);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+    geometry.setIndex(index);
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, earth);
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  const pebbles = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.22), new THREE.MeshStandardMaterial({ color: 0x8b8578, roughness: 1, flatShading: true }), stones.length), dummy = new THREE.Object3D();
+  stones.forEach(([x, z], i) => {
+    dummy.position.set(x, world.terrain(x, z) + 0.08, z);
+    dummy.rotation.set(i, i * 2.4, 0);
+    dummy.scale.set(0.5 + Math.random(), 0.4 + Math.random() * 0.5, 0.5 + Math.random());
+    dummy.updateMatrix();
+    pebbles.setMatrixAt(i, dummy.matrix);
+  });
+  group.add(pebbles);
+}
+
 function add_river(world, built) {
   build_bridges(group, world);
   river = { z: world.river, from: -world.half_size - 30 };
+  add_banks(world);
   const bed = rock.clone();
   bed.color.set(0x8a7a58);
   ribbon(world, 10, -2.96, bed, 3);
-  ribbon(world, 14.6, -0.35, new THREE.MeshStandardMaterial({ color: 0x1f6f78, roughness: 0.06, metalness: 0.5, transparent: true, opacity: 0.82, normalMap: waves, depthWrite: false }));
+  ribbon(world, 14.9, WATER, new THREE.MeshStandardMaterial({ color: 0x1f6f78, roughness: 0.06, metalness: 0.5, transparent: true, opacity: 0.82, normalMap: waves, depthWrite: false }));
   const flow = streaks(true), falling = streaks(false);
-  ribbon(world, 12.5, -0.33, new THREE.MeshBasicMaterial({ map: flow, transparent: true, opacity: 0.45, depthWrite: false }), 14);
+  ribbon(world, 14.7, WATER + 0.02, new THREE.MeshBasicMaterial({ map: flow, transparent: true, opacity: 0.45, depthWrite: false }), 14);
   // a green hill with a steep face, and water pouring over it into the river
   const from = river.from, mid = world.river(from), top = 36;
   const hill = new THREE.PlaneGeometry(130, 260, 90, 130).rotateX(-Math.PI / 2);
@@ -247,6 +298,7 @@ export function build_scenery(scene, world, built) {
     group.add(pane);
     return pane;
   });
+  make_mirrors();
   sun_glow = new THREE.Group();
   const canvas = Object.assign(document.createElement('canvas'), { width: 256, height: 256 }), ctx = canvas.getContext('2d');
   const fade = ctx.createRadialGradient(128, 128, 4, 128, 128, 128);
@@ -283,7 +335,36 @@ export function break_glass(index, world, scene) {
   return true;
 }
 
+let mirrors = [];
+function make_mirrors() {
+  mirrors.forEach(m => m.dispose());
+  mirrors = [0, 1].map(() => {
+    const mirror = new Reflector(new THREE.PlaneGeometry(1, 1), { textureWidth: 384, textureHeight: 384, color: 0x9fc4dd });
+    mirror.material.fragmentShader = mirror.material.fragmentShader.replace(/,\s*1\.0\s*\);/, ', 0.3 );');
+    mirror.material.transparent = true;
+    mirror.material.depthWrite = false;
+    mirror.visible = false;
+    group.add(mirror);
+    return mirror;
+  });
+}
+function move_mirrors(camera) {
+  const on = document.querySelector('#quality')?.value !== 'low' && !document.body.classList.contains('mobile');
+  const near = on ? panes.filter(p => p.visible && p.position.distanceTo(camera.position) < 16).sort((a, b) => a.position.distanceTo(camera.position) - b.position.distanceTo(camera.position)) : [];
+  mirrors.forEach((mirror, i) => {
+    const pane = near[i];
+    mirror.visible = !!pane;
+    if (!pane) return;
+    const side = camera.position.z > pane.position.z ? 1 : -1;
+    mirror.position.copy(pane.position);
+    mirror.position.z += side * 0.03;
+    mirror.rotation.y = side > 0 ? 0 : Math.PI;
+    mirror.scale.set(pane.geometry.parameters.width, pane.geometry.parameters.height, 1);
+  });
+}
+
 export function move_scenery(camera, sun, dt) {
+  move_mirrors(camera);
   waves.offset.x -= dt * 0.05;
   const { flow, falling } = group.userData;
   if (flow) {

@@ -88,15 +88,23 @@ function start_match(room, options) {
 function check_winner(room) {
   const field = room.players.filter(p => !p.spectator), alive = field.filter(p => p.alive);
   if (!room.playing || (field.length === 1 ? alive.length : alive.length > 1 && alive.some(p => !p.bot))) return;
+  if (!room.reveal && field.length > 1 && alive.length && alive.every(p => p.bot)) {
+    const lost = room.last_dead, killer = alive.find(p => p.id === lost?.killer) || alive[0];
+    alive.forEach(p => Object.assign(p, { moving: false, sprint: false }));
+    room.reveal = setTimeout(() => { room.reveal = 'done'; check_winner(room); }, 8000);
+    return broadcast(room, { type: 'reveal', id: killer.id, name: killer.name, direct: killer.id === lost?.killer });
+  }
+  if (room.reveal && room.reveal !== 'done') return;
+  room.reveal = null;
   room.playing = false;
   const scores = field.map(p => `${p.name} ${p.kills || 0}`).join(', ');
-  broadcast(room, { type: 'over', scores, victims: Object.fromEntries(field.map(p => [p.id, p.victims || []])), kills: Object.fromEntries(field.map(p => [p.id, p.kills || 0])), board: field.map(p => [p.name, p.kills || 0]).sort((a, b) => b[1] - a[1]), winner_id: alive[0]?.id, winner: alive.length === 1 ? alive[0].name : 'none, all players were eliminated' });
+  broadcast(room, { type: 'over', survivors: alive.map(p => p.id), scores, victims: Object.fromEntries(field.map(p => [p.id, p.victims || []])), kills: Object.fromEntries(field.map(p => [p.id, p.kills || 0])), board: field.map(p => [p.name, p.kills || 0]).sort((a, b) => b[1] - a[1]), winner_id: alive[0]?.id, winner: alive.length === 1 ? alive[0].name : 'none, all players were eliminated' });
   room.players = room.players.filter(p => !p.bot);
   lobby(room);
 }
 
 function hurt(room, victim, amount, attacker, cause = 'was caught by the circle', pierce = false, headshot = false) {
-  if (!victim.alive) return;
+  if (!victim.alive || room.reveal) return;
   const absorbed = attacker === null || attacker === undefined || pierce ? 0 : Math.min(victim.armour, amount);
   victim.armour -= absorbed;
   victim.health -= amount - absorbed;
@@ -106,6 +114,7 @@ function hurt(room, victim, amount, attacker, cause = 'was caught by the circle'
   if (victim.health > 0) return;
   victim.health = 0;
   victim.alive = false;
+  if (!victim.bot) Object.assign(room, { last_dead: victim }), victim.killer = attacker?.id;
   victim.down = 0;
   const ride = room.cars.find(c => c.id === victim.car);
   leave_car(room, victim);
@@ -231,19 +240,31 @@ function visible_to(room, viewer, p) {
 }
 
 // line of sight from a to b, blocked by walls and by cars
-function clear(room, a, b) {
+function clear(room, a, b, through_glass) {
   const { world } = room, eye = [1.5, 1, 0.35][a.stance || 0];
   const cars = room.cars.filter(c => c.id !== a.car && c.id !== b.car && !world.in_car(c, a.x, a.z));
   return [[0.9, 1.6], [0.6, 1.1], [0.3]][b.stance || 0].some(h => {
     const n = Math.ceil(Math.hypot(b.x - a.x, b.y + h - a.y - eye, b.z - a.z) / 0.15);
     for (let i = 1; i < n; i++) {
       const x = a.x + (b.x - a.x) * i / n, y = a.y + eye + (b.y + h - a.y - eye) * i / n, z = a.z + (b.z - a.z) * i / n;
-      if (world.hit(x, y, z, 0, 0.01) || world.car_at(cars, x, y, z, 0, 1.15)) return false;
+      if (world.hit(x, y, z, 0, 0.01, through_glass) || world.car_at(cars, x, y, z, 0, 1.15)) return false;
     }
     return true;
   });
 }
-const bot_think = require('./server/bots.js')({ hurt, pick, clear, broadcast, damage });
+const bot_think = require('./server/bots.js')({ hurt, pick, clear, broadcast, damage, break_window });
+// breaks the first intact window between a shooter and the target
+function break_window(room, a, b) {
+  const eye = [1.5, 1, 0.35][a.stance || 0], n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.15);
+  for (let i = 1; i < n; i++) {
+    const x = a.x + (b.x - a.x) * i / n, y = a.y + eye + (b.y + 1.2 - a.y - eye) * i / n, z = a.z + (b.z - a.z) * i / n;
+    const index = room.world.glass.findIndex(g => !g.broken && Math.abs(x - g.x) < g.w / 2 && Math.abs(z - g.z) < g.d / 2 && y > g.y && y < g.y + g.h);
+    if (index < 0) continue;
+    room.world.glass[index].broken = true;
+    broadcast(room, { type: 'glass', index });
+    return [x, y, z];
+  }
+}
 function pick(room, player, data) {
       const item = room.items.find(i => i.id === data.item_id);
       if (!item || Math.hypot(item.x - player.x, item.z - player.z) > 2.5 || Math.abs(item.y - player.y) > 1.5) return;
@@ -447,7 +468,8 @@ setInterval(() => rooms.forEach(room => {
   }
   const now = Date.now();
   if (now > room.next_drop) { room.next_drop = now + 60000; supply_drop(room); }
-  room.players.forEach(p => { if (p.bot && p.alive) bot_think(room, p, now); });
+  room.players.forEach(p => { if (p.bot && p.alive && !room.reveal) bot_think(room, p, now); });
+  room.players.forEach(p => { if (p.bot && p.alive && p.y > -0.8 && room.world.on_bridge(p.x, p.z)) p.y = room.world.lift(p.x, p.z); });
   room.players.forEach(p => { if (Math.hypot(p.x, p.z) > room.radius) hurt(room, p, 0.1 * room.phase, null); });
   // after dark, anyone without a gun is handed a pistol with a torch
   if (Date.now() - room.began > 180000) room.players.forEach(p => { if (p.alive && !p.gun) Object.assign(p, { gun: 'Pistol', owned: [...new Set([...(p.owned || []), 'Pistol'])] }); });

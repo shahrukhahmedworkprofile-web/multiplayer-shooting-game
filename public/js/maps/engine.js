@@ -22,11 +22,14 @@
   const bridges = [];
   if (river) for (const want of [-90, 0, 90]) {
     const x = [0, 12, -12, 24, -24, 36, -36].map(k => want + k).find(x => !houses.some(h => Math.abs(h.x - x) < 14 && Math.abs(h.z - river(x)) < 22)) ?? want;
-    bridges.push({ x, z: river(x), width: 8, length: 20 });
+    bridges.push({ x, z: river(x), width: 8, length: 28 });
   }
   const on_bridge = (x, z, margin = 0) => bridges.some(b => Math.abs(x - b.x) < b.width / 2 - margin && Math.abs(z - b.z) < b.length / 2);
-  const swimming = (x, y, z) => y < -1 && terrain(x, z) < -1.6;
+  const lift = (x, z) => bridges.reduce((h, b) => Math.abs(x - b.x) < b.width / 2 && Math.abs(z - b.z) < b.length / 2 ? 1.1 * Math.min(1, (b.length / 2 - Math.abs(z - b.z)) / 10) : h, 0);
+  const swimming = (x, y, z) => y < -1.45 && terrain(x, z) < -2.05;
   const boxes = [], add = (kind, x, y, z, w, h, d) => boxes.push({ kind, x, y, z, w, h, d });
+  // broken: true lets bullets and sight pass between the posts
+  for (const b of bridges) for (const side of [-1, 1]) boxes.push({ kind: 'rail', x: b.x + side * (b.width / 2 - 0.12), y: 0, z: b.z, w: 0.3, h: 2.1, d: b.length, broken: true });
   houses.forEach(({ x, z, stories, roof, igloo }, index) => {
     if (igloo) {
       for (let i = 0; i < 40; i++) {
@@ -82,8 +85,8 @@
       }
   });
   const near = (x, z) => grid.get(`${cell(x)},${cell(z)}`) || [];
-  const hit = (x, y, z, pad, height) => near(x, z).some(b => !(b.broken && height <= 0.35) && Math.abs(x - b.x) < b.w / 2 + pad && Math.abs(z - b.z) < b.d / 2 + pad && y < b.y + b.h && y + height > b.y);
-  const ground = (x, y, z) => near(x, z).reduce((top, b) => Math.abs(x - b.x) < b.w / 2 + 0.2 && Math.abs(z - b.z) < b.d / 2 + 0.2 && b.y + b.h <= y + 0.45 ? Math.max(top, b.y + b.h) : top, on_bridge(x, z) && y > -0.8 ? 0 : Math.max(-1.6, terrain(x, z)));
+  const hit = (x, y, z, pad, height, through_glass) => near(x, z).some(b => !(b.broken && height <= 0.35) && !(through_glass && b.kind === 'glass') && Math.abs(x - b.x) < b.w / 2 + pad && Math.abs(z - b.z) < b.d / 2 + pad && y < b.y + b.h && y + height > b.y);
+  const ground = (x, y, z) => near(x, z).reduce((top, b) => Math.abs(x - b.x) < b.w / 2 + 0.2 && Math.abs(z - b.z) < b.d / 2 + 0.2 && b.y + b.h <= y + 0.45 ? Math.max(top, b.y + b.h) : top, on_bridge(x, z) && y > -0.8 ? lift(x, z) : Math.max(-2.05, terrain(x, z)));
   const throw_to = (x, y, z, angle, pitch, power = 1) => {
     let vy = (Math.sin(pitch) * 18 + 6) * power, speed = Math.cos(pitch) * 18 * power;
     const path = [{ x, y, z }];
@@ -128,7 +131,7 @@
       if (open) { ziplines.push({ a, b, roof: top, posts: [[h.x + sx * 8, h.z + sz * 6.8], [h.x + sx * 6.8, h.z + sz * 8]] }); break; }
     }
   }
-  return { bridges, on_bridge, swimming, glass, ziplines, river, river_gap, terrain, surface, name: layout.name, half_size, floor_height, houses, boxes, trees, bushes, rocks, fields, hidden, hit, ground, throw_to, in_car, car_at, car_walls: c => (river_gap(c.x, c.z) < 8 && !on_bridge(c.x, c.z, 1)) || car_walls(c), car_touches, walk_blocked, beside };
+  return { lift, bridges, on_bridge, swimming, glass, ziplines, river, river_gap, terrain, surface, name: layout.name, half_size, floor_height, houses, boxes, trees, bushes, rocks, fields, hidden, hit, ground, throw_to, in_car, car_at, car_walls: c => (river_gap(c.x, c.z) < 8 && !on_bridge(c.x, c.z, 1)) || car_walls(c), car_touches, walk_blocked, beside };
   }
   if (typeof module !== 'undefined') module.exports = make; else root.make_world = name => make(root.layouts[name]);
 })(this);
